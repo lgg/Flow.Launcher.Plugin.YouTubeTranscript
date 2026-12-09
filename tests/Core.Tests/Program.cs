@@ -38,6 +38,9 @@ try{
     Check(cache.Ids().Order().SequenceEqual(new[]{id,caseId}.Order()),"both IDs enumerated");
     cache.Delete(caseId);Check(cache.Read(id)?.Text=="legacy","case-sensitive deletion");
     cache.Delete(id);Check(!cache.Ids().Any(),"all migrated entries removed");
+    File.WriteAllText(Path.Combine(dir,id+".json"),"{}");
+    Check(cache.Ids().Contains(id),"corrupt legacy file does not prevent startup");
+    cache.Delete(id);Check(!cache.Ids().Any(),"corrupt legacy record can be removed");
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");

@@ -185,7 +185,7 @@ public sealed class Cache(string root)
                         var legacy=ReadRecord(file);
                         if(legacy!=null){ids.Add(legacy.Id);TryMigrate(file,legacy.Id);}
                     }
-                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){ids.Add(name);}
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException){ids.Add(name);}
                 }
                 else if(name.Length==22)
                 {

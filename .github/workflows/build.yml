@@ -9,6 +9,9 @@ on:
       - 'v*'
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -47,7 +50,7 @@ jobs:
             $actual = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path (Join-Path package $dll)).Path).Version.ToString(3)
             if ($actual -ne $manifest.Version) { throw "$dll version $actual does not match manifest" }
           }
-          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll', $manifest.IcoPath)) {
             if (!(Test-Path (Join-Path package $file) -PathType Leaf)) { throw "Missing $file" }
           }
           if (Test-Path package/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be packaged' }
@@ -56,7 +59,7 @@ jobs:
           Compress-Archive -Path package/* -DestinationPath $zip
           $check = Join-Path $env:RUNNER_TEMP 'flow-yt-package-check'
           Expand-Archive $zip $check -Force
-          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll', $manifest.IcoPath)) {
             if (!(Test-Path (Join-Path $check $file) -PathType Leaf)) { throw "Invalid archive: $file" }
           }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
