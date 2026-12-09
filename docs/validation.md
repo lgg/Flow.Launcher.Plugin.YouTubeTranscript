@@ -2,14 +2,14 @@
 
 ## Automated gates
 
-- Core: URL parsing, provider request/response fixtures, Unicode and clipboard-safe text, limits, cancellation, atomic cache, case-sensitive filenames, legacy migration and recovery of damaged or locked destinations, index recovery, locked index and export handling, idempotent deletion before cache creation
-- Host: DPAPI, provider tabs, mode-specific visibility, default and saved provider selection, required-key validation, explicit optional-key reset, stale settings panel protection, bounded settings persistence and inaccessible-file handling, theme resources, off-dispatcher STA clipboard writes, bounded acquisition retries, latest-copy ordering, query-independent background work, non-blocking cancellation, duplicate requests, clearing first-attempt failures, stale refresh/delete guards, including repeated identical provider failures and history after restart and recovery from damaged settings
+- Core: URL parsing, provider request/response fixtures, timestamp variants and legacy Markdown recovery, Unicode and clipboard-safe text, limits, cancellation, atomic cache, case-sensitive filenames, legacy migration and recovery of damaged or locked destinations, index recovery, locked index and export handling, idempotent deletion before cache creation
+- Host: DPAPI, provider tabs, mode-specific visibility, default and saved provider selection, required-key validation, explicit optional-key reset, stale settings panel protection, bounded settings persistence and inaccessible-file handling, theme resources, off-dispatcher STA clipboard writes, independent temporary editor, external editor arguments, timed action availability, bounded acquisition retries, latest-copy ordering, query-independent background work, non-blocking cancellation, duplicate requests, clearing first-attempt failures, stale refresh/delete guards, including repeated identical provider failures and history after restart and recovery from damaged settings
 - Packaging: manifest and both DLL versions, required files, ZIP extraction, host SDK exclusion and SHA-256 verification
 - CI publishes a normal release only after a successful master build; a failed draft publication can be retried without overwriting a published release
 
 ## Manual acceptance
 
-- Install the release in Flow Launcher on Windows 10/11; check both themes, copy a long transcript with ClipboardPlus or another clipboard manager running, verify the full pasted text and UI responsiveness, export, refresh/delete and restart
+- Install the release in Flow Launcher on Windows 10/11; check both themes, copy a long transcript with ClipboardPlus or another clipboard manager running, verify both formats and full pasted text, close the launcher while the viewer is open, edit/copy and reopen to verify original text, export, refresh/delete and restart
 - Test hosted providers with personal keys and authorized content; check missing captions and quota failures
 - Test an existing local URL service and speech endpoint with trusted audio tools; verify cancellation and cleanup
 - TubeTranscript.com: compare one native request against the browser result. The request and response contract is captured; independent live access is not yet verified

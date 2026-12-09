@@ -4,7 +4,10 @@ using System.Text;
 using System.Text.Json;
 
 namespace YouTubeTranscript.Core;
-public sealed record Transcript(string Id, string Source, string Language, string Text, DateTimeOffset Created, string? Title = null);
+public sealed record Transcript(string Id, string Source, string Language, string Text, DateTimeOffset Created, string? Title = null, string? TimestampedText = null)
+{
+    public string SelectText(bool timestamps)=>timestamps ? TimestampedText ?? throw new ProviderException("Timestamps are not available. Retranscribe the video if supported.") : Text;
+}
 public interface IVideoProvider
 {
     Task<Transcript> GetAsync(string id, CancellationToken token);
@@ -78,7 +81,8 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
             throw new ProviderException("Response has no matching video or transcript paragraphs.");
         var languageLine=lines.Take(12).FirstOrDefault(line=>line.StartsWith("Language: ",StringComparison.Ordinal));
         var language=ProviderJson.Language(languageLine?.Split('·',2)[0]["Language: ".Length..]);
-        return new(id, "YouTube Transcript AI", language, body, DateTimeOffset.UtcNow, string.IsNullOrWhiteSpace(title)?null:title);
+        var (plain,timed)=TranscriptFormats.ParseMarkdown(body,ct);
+        return new(id, "YouTube Transcript AI", language, plain, DateTimeOffset.UtcNow, string.IsNullOrWhiteSpace(title)?null:title,timed);
     }
 }
 
@@ -105,6 +109,7 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
         if (!entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
             throw new ProviderException("No transcript segments available.");
         var lines = new List<string>();
+        var timed=new StringBuilder();bool hasTimes=true;double previous=-1;
         long length=0;
         foreach (var segment in segments.EnumerateArray())
         {
@@ -115,10 +120,17 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
             length+=value.Length+(lines.Count>0?1L:0L);
             if(length>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage limit.");
             lines.Add(value);
+            if(string.IsNullOrWhiteSpace(value))continue;
+            if(hasTimes&&segment.TryGetProperty("offset",out var offset)&&offset.ValueKind==JsonValueKind.Number&&offset.TryGetDouble(out var start)&&TranscriptFormats.ValidSeconds(start)&&start>=previous)
+            {
+                previous=start;
+                TranscriptFormats.Append(timed,TranscriptFormats.Stamp(start)+" "+value,"\n");
+            }
+            else hasTimes=false;
         }
         var complete = string.Join("\n", lines);
         if (string.IsNullOrWhiteSpace(complete)||complete.Length>Cache.MaxCharacters) throw new ProviderException("Empty or oversized transcript.");
-        return new(id, "YTTranscript.ai", ProviderJson.Language(ReadString(entry,"lang")), complete, DateTimeOffset.UtcNow, ReadString(entry,"title"));
+        return new(id, "YTTranscript.ai", ProviderJson.Language(ReadString(entry,"lang")), complete, DateTimeOffset.UtcNow, ReadString(entry,"title"),hasTimes&&timed.Length>0?timed.ToString():null);
     }
     private static string? ReadString(JsonElement item,string name) =>
         item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -153,7 +165,10 @@ public sealed class LocalUrlProvider(ProviderHttp http, Uri endpoint, string? ke
             !root.TryGetProperty("videoId",out var returnedId) || returnedId.ValueKind != JsonValueKind.String || returnedId.GetString() != id ||
             !root.TryGetProperty("text",out var text) || text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString()))
             throw new ProviderException("Invalid or mismatched local transcript.");
-        return new(id, "Local URL API", ProviderJson.Language(ReadString(root,"language")), text.GetString()!, DateTimeOffset.UtcNow, ReadString(root,"title"));
+        var timed=ReadString(root,"timestampedText");
+        if(root.TryGetProperty("timestampedText",out var field)&&field.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            throw new ProviderException("Invalid optional timestampedText field.");
+        return new(id, "Local URL API", ProviderJson.Language(ReadString(root,"language")), text.GetString()!, DateTimeOffset.UtcNow, ReadString(root,"title"),string.IsNullOrWhiteSpace(timed)?null:timed);
     }
     private static string? ReadString(JsonElement item,string name) =>
         item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

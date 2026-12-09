@@ -105,12 +105,13 @@ using var client=new HttpClient(new Fixture((r)=>{
     return new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"lang\":\"ru\",\"title\":\"Example\",\"transcript\":[{\"text\":\"Привет 🌍\"},{\"text\":\"中文\"}]}]}",Encoding.UTF8,"application/json")};
 }));
 var result=await new YtTranscript(new ProviderHttp(client),"test").GetAsync(id,CancellationToken.None);
-Check(result.Text=="Привет 🌍\n中文" && result.Language=="ru" && result.Title=="Example","API Unicode and metadata");
+Check(result.Text=="Привет 🌍\n中文" && result.Language=="ru" && result.Title=="Example"&&result.TimestampedText==null,"API Unicode and metadata without offsets");
 using var ai=new HttpClient(new Fixture(r=>{
     Check(r.RequestUri?.AbsoluteUri=="https://youtube-transcript.ai/transcript/"+id+".txt","AI API URL");
     return new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\n\nSource video: https://www.youtube.com/watch?v="+id+"\nLanguage: ru · Duration: 0:10 · Words: 2\n\n[0:00] Привет 🌍",Encoding.UTF8,"text/markdown")};
 }));
-Check((await new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,CancellationToken.None)).Text.EndsWith("Привет 🌍"),"Markdown API");
+var aiResult=await new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,CancellationToken.None);
+Check(aiResult.Text=="Привет 🌍"&&aiResult.TimestampedText=="[0:00] Привет 🌍","Markdown API separates variants");
 Check(SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions").IsLoopback,"loopback");
 try{SpeechEndpoint.ValidateEndpoint("http://example.com/v1/audio/transcriptions");throw new Exception("insecure endpoint accepted");}catch(ProviderException){}
 var localUri=LocalUrlProvider.ValidateEndpoint("http://127.0.0.1:8000/transcribe");
@@ -167,6 +168,7 @@ using var tube=new HttpClient(new Fixture(r=>{
 }));
 var tubeResult=await new TubeTranscript(new ProviderHttp(tube)).GetAsync(id,default);
 Check(tubeResult.Id==id&&tubeResult.Title==null&&tubeResult.Text=="Привет 🌍 你好 Привет 🌍","Tube observed blank metadata, overlap, full Unicode and repetitions");
+Check(tubeResult.TimestampedText=="[00:00:00.000] Привет 🌍\n[00:00:02.400] 你好\n[00:00:04.800] Привет 🌍","Tube exact timestamps retained");
 foreach(var bad in new[]{
     tubeFixture.Replace("\"videoID\":\"\"","\"videoID\":\"jNQXAC9IVRw\""),
     tubeFixture.Replace("\"READY\"","\"PROCESSING\""),
@@ -187,6 +189,32 @@ Check((await new LocalUrlProvider(new ProviderHttp(blankLanguage),localUri,null,
 using var silence=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"text\":\"\"}")}));
 using var silentAudio=new MemoryStream([1]);
 Check(await new SpeechEndpoint(new ProviderHttp(silence),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(silentAudio,"silence.mp3",default)=="","silent audio segment accepted");
+using var timedYt=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"transcript\":[{\"text\":\"one\",\"offset\":18.0,\"duration\":3.44},{\"text\":\"two\",\"offset\":22.32,\"duration\":3.38}]}]}")}));
+var timedYtResult=await new YtTranscript(new ProviderHttp(timedYt),"test").GetAsync(id,default);
+Check(timedYtResult.Text=="one\ntwo"&&timedYtResult.TimestampedText=="[00:00:18.000] one\n[00:00:22.320] two","YTTranscript offset seconds");
+using var timedLocal=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"plain\",\"timestampedText\":\"[0:00] plain\"}")}));
+Check((await new LocalUrlProvider(new ProviderHttp(timedLocal),localUri,null,null).GetAsync(id,default)).TimestampedText=="[0:00] plain","optional local timed response");
+using var partialTimes=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"transcript\":[{\"text\":\"one\",\"offset\":0},{\"text\":\"two\"}]}]}")}));
+var partialResult=await new YtTranscript(new ProviderHttp(partialTimes),"test").GetAsync(id,default);
+Check(partialResult.Text=="one\ntwo"&&partialResult.TimestampedText==null,"missing timing does not expose incomplete timed transcript");
+var variantsDir=Path.Combine(Path.GetTempPath(),"yt-variants-"+Guid.NewGuid().ToString("N"));
+try
+{
+    var variants=new Cache(variantsDir);
+    variants.Save(tubeResult);
+    Check(variants.ReadSummary(id)?.HasTimestamps==true,"timed capability cached");
+    Check(File.ReadAllText(variants.Export(id))==tubeResult.Text&&File.ReadAllText(variants.Export(id,true))==tubeResult.TimestampedText,"distinct exports");
+    variants.Save(tubeResult with {TimestampedText=null});
+    Check(variants.ReadSummary(id)?.HasTimestamps==false&&!File.Exists(Path.Combine(variantsDir,Cache.FileKey(id)+".timed.txt")),"refresh removes stale timed export");
+    await Reject(()=>Task.Run(()=>variants.Export(id,true)),typeof(ProviderException));
+    var oldAi=new Transcript(id,"YouTube Transcript AI","ru","# Transcript: Example\nSource video: "+Video.Url(id)+"\n\n[0:00] First\ncontinued\n\n[1:02] Second",DateTimeOffset.UtcNow);
+    File.WriteAllText(Path.Combine(variantsDir,Cache.FileKey(id)+".json"),System.Text.Json.JsonSerializer.Serialize(oldAi));
+    File.Delete(Path.Combine(variantsDir,Cache.FileKey(id)+".meta.json"));
+    Check(variants.Read(id)?.Text=="First\ncontinued\n\nSecond"&&variants.ReadSummary(id)?.HasTimestamps==true,"legacy Markdown recovered without request");
+    variants.Export(id,true);variants.Delete(id);
+    Check(!File.Exists(Path.Combine(variantsDir,Cache.FileKey(id)+".timed.txt")),"delete removes timed export");
+}
+finally{if(Directory.Exists(variantsDir))Directory.Delete(variantsDir,true);}
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

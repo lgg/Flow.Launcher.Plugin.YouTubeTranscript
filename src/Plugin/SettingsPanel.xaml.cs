@@ -31,6 +31,9 @@ internal partial class SettingsPanel : ScrollViewer
         InitializeComponent();
         DefaultProvider.ItemsSource = Options;
         DefaultProvider.SelectedValue = cfg.Provider;
+        ViewerMode.ItemsSource = new[] { "Built-in", "System default", "Custom executable" };
+        ViewerMode.SelectedItem = cfg.ViewerMode;
+        EditorPath.Text = cfg.EditorPath;
         LocalMode.ItemsSource = new[] { "URL-to-text", "OpenAI audio" };
         LocalMode.SelectedItem = cfg.LocalMode;
         Endpoint.Text = cfg.LocalEndpoint;
@@ -44,6 +47,7 @@ internal partial class SettingsPanel : ScrollViewer
         initializing = false;
         UpdateProvider();
         UpdateLocalMode(false);
+        UpdateViewerMode();
     }
 
     private static bool LoadKey(PasswordBox box, TextBlock warning, string encrypted)
@@ -82,6 +86,17 @@ internal partial class SettingsPanel : ScrollViewer
         if (sender is Button { Tag: string id }) DefaultProvider.SelectedValue = id;
     }
 
+    private void ViewerModeChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(!initializing)UpdateViewerMode();
+    }
+    private void UpdateViewerMode()=>EditorOptions.Visibility=(string?)ViewerMode.SelectedItem=="Custom executable"?Visibility.Visible:Visibility.Collapsed;
+    private void BrowseEditor(object sender,RoutedEventArgs e)
+    {
+        var dialog=new OpenFileDialog{Filter="Executable files (*.exe)|*.exe",CheckFileExists=true,Multiselect=false};
+        if(dialog.ShowDialog()==true)EditorPath.Text=dialog.FileName;
+    }
+
     private void LocalModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!initializing) UpdateLocalMode(true);
@@ -98,8 +113,8 @@ internal partial class SettingsPanel : ScrollViewer
                 Endpoint.Text = "http://127.0.0.1:8000/transcribe";
         }
         LocalRequirements.Text = audio
-            ? "Requires an OpenAI-compatible speech endpoint, model ID, yt-dlp and FFmpeg. Audio is sent to your configured server."
-            : "Requires a URL-to-text server that receives the video URL and returns a completed transcript. No local audio tools needed.";
+            ? "Requires an OpenAI-compatible speech endpoint, model ID, yt-dlp and FFmpeg. Audio is sent to your configured server. Plain text only."
+            : "Requires a URL-to-text server that receives the video URL and returns a completed transcript. No local audio tools needed. Optional timestampedText provides the timed variant.";
         ModelLabel.Text = audio ? "Model ID (required)" : "Model ID (optional)";
         AudioTools.Visibility = audio ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -141,6 +156,7 @@ internal partial class SettingsPanel : ScrollViewer
         StatusText.Text = "Saving…";
         string selected = DefaultProvider.SelectedValue as string ?? "";
         string mode = LocalMode.SelectedItem as string ?? "";
+        string viewer=ViewerMode.SelectedItem as string ?? "",editor=EditorPath.Text.Trim();
         string ai = AiKey.Password.Trim(), yt = YtKey.Password.Trim(), local = LocalKey.Password.Trim();
         string endpoint = Endpoint.Text.Trim(), model = Model.Text.Trim(), extractor = Extractor.Text.Trim(), ffmpeg = Ffmpeg.Text.Trim();
         int errorTab = selected switch { "Transcript AI" => 2, "YTTranscript.ai" => 3, "Local endpoint" => 4, _ => 0 };
@@ -148,6 +164,9 @@ internal partial class SettingsPanel : ScrollViewer
         {
             var updated = await Task.Run(() =>
             {
+                errorTab=0;
+                if(viewer is not ("Built-in" or "System default" or "Custom executable")||(viewer=="Custom executable"&&!IsAudioTool(editor)))
+                    throw new ProviderException("Select a viewer or an existing editor executable.");
                 if (!Options.Any(option => option.Id == selected) || mode is not ("URL-to-text" or "OpenAI audio"))
                     throw new ProviderException("Select a provider and connection mode.");
                 if (selected == "Transcript AI" || ai.Length > 0)
@@ -170,7 +189,7 @@ internal partial class SettingsPanel : ScrollViewer
                 }
                 return new Settings
                 {
-                    Provider = selected, LocalMode = mode, LocalEndpoint = endpoint, LocalModel = model,
+                    Provider = selected, ViewerMode=viewer,EditorPath=editor, LocalMode = mode, LocalEndpoint = endpoint, LocalModel = model,
                     Extractor = extractor, Ffmpeg = ffmpeg,
                     TranscriptAiKey = StoreKey(ai, aiUnreadable, saved.TranscriptAiKey),
                     YtTranscriptKey = StoreKey(yt, ytUnreadable, saved.YtTranscriptKey),
