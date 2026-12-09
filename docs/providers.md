@@ -1,6 +1,6 @@
 # Provider scope
 
-Reviewed 2026-12-09. Only the four requested services are in scope. Free web use does not imply free or authorized programmatic access.
+Free web use does not imply free or authorized programmatic access.
 
 | Provider | Integration | Status |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Reviewed 2026-12-09. Only the four requested services are in scope. Free web use
 | [TubeTranscript.com](https://tubetranscript.com/) | Web interface | Experimental adapter; request and response captured, native HTTP validation pending |
 | Local / self-hosted | Existing HTTP API | Two modes implemented; live validation pending |
 
-TranscriptAPI, Supadata and Groq are out of scope. Do not silently route requests to other services. TubeTranscript.com is explicitly selectable as experimental; no hidden fallback, automatic retry or access-control bypass. Do not evade paywalls, quotas, CAPTCHA, access controls, or impersonate browser fingerprints. An optional web adapter may perform ordinary authorized requests once its request/response contract and permitted automation are verified; it must not rely on arbitrary scripts or guessed endpoints. Do not confuse tubetranscript.com with tubetranscript.io.
+The selected provider is used explicitly, without fallback to another service. TubeTranscript.com is experimental and may change or become unavailable.
 
 ## TubeTranscript.com (experimental)
 Observed browser request: POST https://yt-to-text.com/api/v1/Subtitles with JSON {"video_id":"dQw4w9WgXcQ"}, application routing headers x-app-version: 1 and x-source: tubetranscript. Response HTTP 200 JSON with status READY and data.transcripts, each segment containing text t and start/end seconds s/e as decimal strings. The observed response contains 243 ordered segments, overlapping timings, blank videoID/title, and zero duration/progress metadata. Empty videoID is accepted only because the exact observed contract leaves it blank; a supplied mismatched ID fails. Full text is joined in source order without dropping repeated phrases. Blank title falls back to video ID in history. Numeric timing fields are also accepted, and malformed/non-ready/empty responses are rejected. Synthetic test fixtures use original invented text, not the captured transcript.

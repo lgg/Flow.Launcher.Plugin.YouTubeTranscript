@@ -19,8 +19,11 @@ public sealed class Cache(string root)
     public Transcript? Read(string id)
     {
         var path = FileFor(id);
-        if (!File.Exists(path)) return null;
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        FileStream stream;
+        try{stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);}
+        catch(FileNotFoundException){return null;}
+        catch(DirectoryNotFoundException){return null;}
+        using var owned=stream;
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
         var value = JsonSerializer.Deserialize<Transcript>(stream);
         return value != null && value.Id == id && !string.IsNullOrWhiteSpace(value.Source) && !string.IsNullOrWhiteSpace(value.Language) && !string.IsNullOrWhiteSpace(value.Text) && value.Text.Length<=MaxCharacters
@@ -93,7 +96,7 @@ public sealed class Cache(string root)
     {
         lock(diskGate)
         {
-            var item=Read(id)??throw new InvalidOperationException("Transcript no longer exists.");
+            var item=Read(id)??throw new FileNotFoundException("Transcript no longer exists.");
             var path=Path.ChangeExtension(FileFor(id),".txt");
             Atomic(path,stream=>{using var writer=new StreamWriter(stream,new UTF8Encoding(false),leaveOpen:true);writer.Write(item.Text);},default);
             return path;

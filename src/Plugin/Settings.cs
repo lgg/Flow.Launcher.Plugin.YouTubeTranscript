@@ -37,7 +37,7 @@ internal sealed class SettingsStore(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{File.WriteAllText(tmp,JsonSerializer.Serialize(s));File.Move(tmp,path,true);}
+        try{using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s);stream.Flush(true);}File.Move(tmp,path,true);}
         finally{File.Delete(tmp);}
     }
 }
@@ -93,7 +93,7 @@ internal sealed class SettingsPanel : ScrollViewer
                     else
                     {
                         _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
-                        if(string.IsNullOrWhiteSpace(model.Text)||!Path.IsPathFullyQualified(extractor.Text)||!File.Exists(extractor.Text)||!Path.IsPathFullyQualified(ffmpeg.Text)||!File.Exists(ffmpeg.Text))throw new InvalidOperationException("Configure the local model ID and existing audio tools.");
+                        if(string.IsNullOrWhiteSpace(model.Text)||!IsAudioTool(extractor.Text.Trim())||!IsAudioTool(ffmpeg.Text.Trim()))throw new InvalidOperationException("Configure the local model ID and existing audio tools.");
                     }
                 }
                 var updated=new Settings{Provider=selected,TranscriptAiKey=SettingsStore.Protect(ai.Password.Trim()),YtTranscriptKey=SettingsStore.Protect(yt.Password.Trim()),LocalMode=mode,LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password.Trim()),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
@@ -105,6 +105,8 @@ internal sealed class SettingsPanel : ScrollViewer
             finally{button.IsEnabled=true;}
         };
     }
+
+    private static bool IsAudioTool(string path)=>Path.IsPathFullyQualified(path)&&File.Exists(path)&&string.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase);
 
     private static void TextElementTheme(FrameworkElement element)
     {

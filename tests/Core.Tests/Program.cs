@@ -3,6 +3,7 @@ using System.Text;
 using YouTubeTranscript.Core;
 const string id="dQw4w9WgXcQ";
 void Check(bool value,string label){if(!value)throw new Exception(label);}
+Check(Video.Parse(null)==null && Video.Parse("  ")==null,"empty video input");
 Check(Video.Parse("https://youtu.be/"+id+"?t=10")==id,"short");
 Check(Video.Parse("https://www.youtube.com/shorts/"+id)==id,"shorts");
 Check(Video.Parse("https://youtube.com.evil.example/watch?v="+id)==null,"spoofed host");
@@ -92,6 +93,7 @@ const string tubeFixture="""{"title":"","videoID":"","userID":0,"durationSeconds
 using var tube=new HttpClient(new Fixture(r=>{
     Check(r.RequestUri?.AbsoluteUri=="https://yt-to-text.com/api/v1/Subtitles"&&r.Method==HttpMethod.Post,"Tube request");
     Check(r.Headers.Authorization==null&&!r.Headers.Contains("Cookie")&&!r.Headers.Contains("Origin"),"Tube no copied credentials or origin");
+    Check(r.Headers.UserAgent.ToString()=="FlowLauncher-YouTubeTranscript/"+typeof(TubeTranscript).Assembly.GetName().Version!.ToString(3),"Tube client version follows assembly");
     Check(r.Headers.GetValues("x-app-version").Single()=="1"&&r.Headers.GetValues("x-source").Single()=="tubetranscript","Tube routing headers");
     using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
     Check(payload.RootElement.EnumerateObject().Count()==1&&payload.RootElement.GetProperty("video_id").GetString()==id,"Tube request body");
@@ -111,6 +113,11 @@ foreach(var bad in new[]{
     "<html>Denied</html>"
 })await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,bad)),typeof(ProviderException));
 await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,tubeFixture,cancelledHttp.Token)),typeof(OperationCanceledException));
+using var brokenJson=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{invalid")}));
+await Reject(()=>new YtTranscript(new ProviderHttp(brokenJson),"test").GetAsync(id,default),typeof(ProviderException));
+await Reject(()=>new LocalUrlProvider(new ProviderHttp(brokenJson),localUri,null,null).GetAsync(id,default),typeof(ProviderException));
+using var blankLanguage=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"valid\",\"language\":\" \"}")}));
+Check((await new LocalUrlProvider(new ProviderHttp(blankLanguage),localUri,null,null).GetAsync(id,default)).Language=="auto","blank language normalized");
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

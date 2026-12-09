@@ -23,6 +23,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private readonly SemaphoreSlim queue=new(1,1);
     private readonly CancellationTokenSource lifetime=new();
     private readonly object gate=new();
+    private readonly object settingsGate=new();
     private readonly HashSet<string> pendingDeletes=new(StringComparer.Ordinal);
     private readonly HttpClient client=ProviderHttp.Create();
     private int disposed;
@@ -54,7 +55,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     public Control CreateSettingPanel()=>new SettingsPanel(Volatile.Read(ref settings),async value=>{
         var target=store??throw new InvalidOperationException();
         if(cache==null)throw new InvalidOperationException("Storage is not initialized.");
-        await Task.Run(()=>target.Save(value),lifetime.Token);Volatile.Write(ref settings,value);startupError=null;Publish();
+        await Task.Run(()=>{lock(settingsGate){lifetime.Token.ThrowIfCancellationRequested();target.Save(value);Volatile.Write(ref settings,value);startupError=null;}},lifetime.Token);Publish();
     });
     public Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
@@ -97,7 +98,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var cfg=Volatile.Read(ref settings);
         rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item)));
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
-        if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id)));
+        if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id,item,error)));
         return rows;
     }
     private IVideoProvider Provider(Settings cfg,Action<string> progress)
@@ -182,13 +183,17 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         _=Task.Run(()=>{
-            try{_ = ReadSaved(id);var path=cache!.Export(id);if(Volatile.Read(ref disposed)!=0)return;using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
-            catch(Exception ex){Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
+            try{var path=cache!.Export(id);if(Volatile.Read(ref disposed)!=0)return;using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
+            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)try{_ = ReadSaved(id);}catch(Exception){}Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
         });return false;
     }
-    private bool Delete(string id)
+    private bool Delete(string id,TranscriptSummary? expected,string? expectedError)
     {
-        lock(gate){if(jobs.ContainsKey(id)||disposed!=0||!pendingDeletes.Add(id))return false;}
+        lock(gate)
+        {
+            if(jobs.ContainsKey(id)||disposed!=0||!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected)||
+               !string.Equals(errors.TryGetValue(id,out var failure)?failure:null,expectedError,StringComparison.Ordinal)||!pendingDeletes.Add(id))return false;
+        }
         Interlocked.Increment(ref copySerial);
         _=Task.Run(()=>{
             try{cache!.Delete(id);history.TryRemove(id,out _);errors.TryRemove(id,out _);}

@@ -1,50 +1,64 @@
 <div align="center">
-  <img src="docs/assets/logo.svg" width="100" alt="YouTube Transcript">
-  <h1>YouTube Transcript for Flow Launcher</h1>
-  <p><strong>From video link to full text, without leaving your launcher</strong></p>
-  <p><a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript?label=release"></a> <img alt="Flow Launcher 2.1.4+" src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-2563eb"> <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4"></p>
-  <p><a href="#workflow">Workflow</a> · <a href="#providers">Providers</a> · <a href="#installation">Installation</a> · <a href="#development">Development</a></p>
+  <img src="docs/assets/logo.svg" width="96" alt="YouTube Transcript logo">
+  <h1>YouTube Transcript</h1>
+  <p>Get YouTube transcripts without leaving Flow Launcher</p>
+  <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript"></a>
+  <img alt="Flow Launcher 2.1.4+" src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-2563eb">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4">
 </div>
-
-> **Pre-release:** check [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) for verified builds. Provider availability and physical Windows acceptance are documented below.
-
-## Workflow
-
-1. Open [Flow Launcher](https://www.flowlauncher.com/) and type `yt`.
-2. Paste a YouTube link, select **Get transcript**, and continue working.
-3. Return to the link or history and select **Copy full transcript**.
-
-The plugin is designed for native light and dark themes, background processing, local history, explicit cancellation and refresh, and full Unicode clipboard text. A failed refresh must not replace the previous successful result.
-
-## Providers
-
-| Provider | Setup | Capability |
-| --- | --- | --- |
-| YouTube Transcript AI | Free personal API key | Captions as Markdown |
-| YTTranscript.ai | Personal paid API key | Plain text captions |
-| Local endpoint | Existing URL-to-text service or OpenAI-compatible audio API | Speech recognition without a mandatory cloud service |
-| TubeTranscript.com (experimental) | No API key | Captions from observed public web endpoint |
-
-TubeTranscript.com is experimental: its request and response were captured in a working browser session, but direct native HTTP access is not yet independently verified. The plugin does not use browser cookies, spoof browser headers, or bypass service controls. Hosted URL providers and the self-hosted URL-to-text mode do not require local tools. OpenAI-compatible audio mode requires separately installed yt-dlp and FFmpeg. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
-
-Configure the selected provider in **Flow Launcher Settings → Plugins → YouTube Transcript**. Keys are protected for the current Windows user using DPAPI. No automatic provider fallback is enabled.
 
 ## Installation
 
-Target: Windows 10/11 and Flow Launcher 2.1.4+. Once a verified release exists, download the plugin ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and use `pm install <local ZIP path>`.
+Requires [Flow Launcher](https://www.flowlauncher.com/) 2.1.4 or newer on Windows 10/11.
 
-## Development
+Paste into Flow Launcher:
 
-Requires .NET 9 SDK and Windows for the WPF host.
+```text
+pm install https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip
+```
+
+Or download the ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and install it using `pm install <local ZIP path>`.
+
+## Usage
+
+1. Open **Settings → Plugins → YouTube Transcript** and configure a provider
+2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
+3. Select **Copy full transcript** when ready
+
+Use `yt` alone to paste a link from the clipboard or browse saved transcripts. Search history by title or video ID. Jobs continue when the launcher is hidden; exiting Flow Launcher cancels running work.
+
+## Features
+
+- Background transcription and cancellation
+- Local cache, searchable history, refresh and deletion
+- Full Unicode clipboard text and UTF-8 TXT export
+- Native light and dark themes
+- Multiple providers, including self-hosted speech recognition
+
+## Providers
+
+| Provider | Requirements |
+| --- | --- |
+| [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Free API key; caption text with timestamps |
+| [TubeTranscript.com](https://tubetranscript.com/) | No API key; experimental web integration |
+| [YTTranscript.ai](https://yttranscript.ai/api-docs) | API-enabled paid plan |
+| Local URL API | Existing URL-to-text server |
+| Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg |
+
+Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. No automatic provider fallback is enabled.
+
+See [provider setup and API contracts](docs/providers.md).
+
+## Privacy
+
+Hosted services receive the selected video ID or URL. Audio is sent only to the configured speech endpoint. API keys are encrypted with Windows DPAPI. Transcripts stay on disk until deleted.
+
+## Build from source
+
+On Windows with the .NET 9 SDK:
 
 ```powershell
 dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
 dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release
 dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
 ```
-
-See [validation gates](docs/validation.md) and [development policy](AGENTS.md). CI is to run only after implementation and audits.
-
-## Privacy
-
-Hosted URL providers receive the selected video ID or URL. Speech providers receive audio chunks only when explicitly selected. Credentials stay in the local plugin settings. Successful transcripts stay on disk until deleted. Use the plugin for content you are authorized to process.
