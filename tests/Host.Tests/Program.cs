@@ -108,7 +108,11 @@ internal static class Program
                 first.AiKey.Password="second replacement";
                 first.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(()=>Task.FromResult(first.SaveButton.IsEnabled));
-                Check(first.StatusText.Text=="Settings saved."&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="second replacement","same panel can save successive revisions");
+                Check(first.ProviderTabs.SelectedIndex==2&&first.StatusText.Text!="Settings saved."&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="replacement","invalid inactive key rejected without overwriting settings");
+                first.AiKey.Password="second-replacement";
+                first.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(first.SaveButton.IsEnabled));
+                Check(first.StatusText.Text=="Settings saved."&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="second-replacement","same panel can save successive revisions");
                 using var search=new CancellationTokenSource();
                 var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
                 Check(provider.Calls==0,"typing does not send requests");
