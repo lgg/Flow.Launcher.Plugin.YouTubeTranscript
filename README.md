@@ -1,41 +1,50 @@
 <div align="center">
-  <img src="docs/assets/logo.svg" width="100" alt="YouTube Transcript logo">
+  <img src="docs/assets/logo.svg" width="100" alt="YouTube Transcript">
   <h1>YouTube Transcript for Flow Launcher</h1>
   <p><strong>From video link to full text, without leaving your launcher</strong></p>
-  <p><a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases"><img alt="Releases" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript?label=release"></a> <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4"> <img alt="Development" src="https://img.shields.io/badge/status-in%20development-orange"></p>
+  <p><a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript?label=release"></a> <img alt="Flow Launcher 2.1.4+" src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-2563eb"> <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4"></p>
   <p><a href="#workflow">Workflow</a> · <a href="#providers">Providers</a> · <a href="#installation">Installation</a> · <a href="#development">Development</a></p>
 </div>
 
-> **Pre-release:** the plugin is under development. No tested installable release is available yet.
+> **Pre-release:** initial implementation, not yet compiled or validated in Flow Launcher. No tested installable release is available.
 
 ## Workflow
 
-The intended experience is simple: open [Flow Launcher](https://www.flowlauncher.com/), type `yt`, paste a YouTube video URL, and select the transcription action. Close the launcher and continue working; return to the same URL or the history menu to copy the entire result.
+1. Open [Flow Launcher](https://www.flowlauncher.com/) and type `yt`.
+2. Paste a YouTube link, select **Get transcript**, and continue working.
+3. Return to the link or history and select **Copy full transcript**.
 
-## Planned features
-
-- Native light and dark themes
-- Background jobs independent of the current search query
-- Local transcript history and cache keyed by video and language
-- Explicit retry, refresh, cancellation and deletion
-- Full Unicode clipboard text, without result-row truncation
-- Optional local text-file access
-- Multiple independently configurable providers
+The plugin is designed for native light and dark themes, background processing, local history, explicit cancellation and refresh, and full Unicode clipboard text. A failed refresh must not replace the previous successful result.
 
 ## Providers
 
-The backend is intentionally provider-independent. The proposed first providers are documented in [provider evaluation](docs/providers.md). Hosted URL APIs need only a user-provided API key; an existing OpenAI-compatible speech server can be connected by URL. The plugin will not install or manage AI models.
+| Provider | Setup | Capability |
+| --- | --- | --- |
+| YouTube Transcript AI | Free personal API key | Captions as Markdown |
+| TranscriptAPI | Personal API key | Plain text captions |
+| Supadata | Personal API key | Captions or explicit AI generation |
+| Groq | Personal API key, trusted yt-dlp and FFmpeg executables | Audio recognition |
+| Local endpoint | Existing OpenAI-compatible server, trusted yt-dlp and FFmpeg executables | Audio recognition without a mandatory cloud service |
 
-Provider limits may change. Existing captions and speech recognition are distinct capabilities.
+Hosted URL providers do not require local tools. Audio modes send audio rather than the YouTube URL. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
+
+Configure the selected provider in **Flow Launcher Settings → Plugins → YouTube Transcript**. Keys are protected for the current Windows user using DPAPI. No automatic provider fallback is enabled.
 
 ## Installation
 
-Target: Windows 10/11 and Flow Launcher 2.1.4 or newer. After a verified release is published, download its plugin ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and use `pm install <local ZIP path>` in Flow Launcher. No release is currently claimed to be available.
+Target: Windows 10/11 and Flow Launcher 2.1.4+. Once a verified release exists, download the plugin ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and use `pm install <local ZIP path>`.
 
 ## Development
 
-Target stack: C#, .NET 9, WPF and Flow Launcher SDK 5.3.2. See [development policy](AGENTS.md). CI is not to run until implementation and code audits are complete.
+Requires .NET 9 SDK and Windows for the WPF host.
+
+```powershell
+dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
+dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
+```
+
+See [validation gates](docs/validation.md) and [development policy](AGENTS.md). CI is to run only after implementation and audits.
 
 ## Privacy
 
-Requests to hosted services can disclose the selected video URL or audio to those services. Credentials must remain local, and the plugin must not silently switch to a paid provider or upload audio to a different provider. Use the tool only for content you are authorized to process.
+Hosted URL providers receive the selected video ID or URL. Speech providers receive audio chunks only when explicitly selected. Credentials stay in the local plugin settings. Successful transcripts stay on disk until deleted. Use the plugin for content you are authorized to process.
