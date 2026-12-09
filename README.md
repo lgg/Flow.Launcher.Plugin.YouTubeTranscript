@@ -21,7 +21,7 @@ For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow
 
 ## Usage
 
-1. Open **Settings → Plugins → YouTube Transcript** and configure a provider
+1. Open **Settings → Plugins → YouTube Transcript**. TubeTranscript.com is the default for new installations; choose another provider on the General tab and configure it on its own tab
 2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
 3. Select **Copy full transcript** when ready
 
@@ -32,7 +32,7 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 - Background transcription and cancellation
 - Local cache, searchable history, refresh and deletion
 - Full Unicode clipboard text and UTF-8 TXT export
-- Native light and dark themes
+- Native light and dark themes with separate provider settings tabs
 - Multiple providers, including self-hosted speech recognition
 
 ## Providers

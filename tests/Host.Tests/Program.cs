@@ -49,6 +49,9 @@ internal static class Program
         try
         {
             var store=new SettingsStore(Path.Combine(dir,"Settings.json"));
+            Check(store.Load().Provider=="TubeTranscript.com","keyless fresh-install default");
+            store.Save(new Settings{Provider="Transcript AI"});
+            Check(store.Load().Provider=="Transcript AI","existing provider preserved");
             var key=SettingsStore.Protect("private-test-key");
             store.Save(new Settings{TranscriptAiKey=key});
             Check(!File.ReadAllText(Path.Combine(dir,"Settings.json")).Contains("private-test-key"),"key encrypted");
@@ -59,15 +62,34 @@ internal static class Program
             {
                 await plugin.InitAsync(ctx);
                 var panel=(SettingsPanel)plugin.CreateSettingPanel();
-                var stack=(StackPanel)panel.Content;
-                var textBox=stack.Children.OfType<TextBox>().First();
-                var button=stack.Children.OfType<Button>().Single();
+                Check(panel.ProviderTabs.Items.Count==5,"general and four provider tabs");
+                Check((string)panel.DefaultProvider.SelectedValue=="TubeTranscript.com","saved provider selected");
+                Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
+                panel.LocalMode.SelectedItem="OpenAI audio";
+                Check(panel.AudioTools.Visibility==Visibility.Visible&&panel.Endpoint.Text.EndsWith("/audio/transcriptions"),"audio mode displays requirements");
+                panel.LocalMode.SelectedItem="URL-to-text";
+                Check(panel.AudioTools.Visibility==Visibility.Collapsed&&panel.Endpoint.Text.EndsWith("/transcribe"),"URL mode restores default endpoint");
+                panel.ProviderTabs.SelectedIndex=4;
+                panel.ApplyTemplate();
+                panel.ProviderTabs.ApplyTemplate();
                 foreach(var (fg,bg) in new[]{(Brushes.Black,Brushes.White),(Brushes.White,Brushes.Black)})
                 {
                     panel.Resources["Color05B"]=fg;panel.Resources["Color02B"]=bg;panel.Resources["Color14B"]=fg;
-                    Check(Equals(textBox.Foreground,fg)&&Equals(textBox.Background,bg)&&Equals(textBox.CaretBrush,fg),"input theme");
-                    Check(Equals(button.Foreground,fg)&&Equals(button.Background,bg),"button theme");
+                    panel.Measure(new Size(900,800));panel.Arrange(new Rect(0,0,900,800));panel.UpdateLayout();
+                    Check(Equals(panel.Endpoint.Foreground,fg)&&Equals(panel.Endpoint.Background,bg)&&Equals(panel.Endpoint.CaretBrush,fg),"input theme");
+                    Check(Equals(panel.SaveButton.Foreground,fg)&&Equals(panel.SaveButton.Background,bg),"button theme");
                 }
+                Settings? captured=null;
+                var edit=new SettingsPanel(new Settings(),value=>{captured=value;return Task.CompletedTask;});
+                edit.DefaultProvider.SelectedValue="Transcript AI";
+                edit.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(edit.SaveButton.IsEnabled));
+                Check(captured==null&&edit.ProviderTabs.SelectedIndex==2,"required key directs user to its tab");
+                edit.AiKey.Password="new-test-key";
+                edit.DefaultProvider.SelectedValue="TubeTranscript.com";
+                edit.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(edit.SaveButton.IsEnabled));
+                Check(captured?.Provider=="TubeTranscript.com"&&SettingsStore.Unprotect(captured.TranscriptAiKey)=="new-test-key","save preserves settings from another tab");
                 using var search=new CancellationTokenSource();
                 var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
                 Check(provider.Calls==0,"typing does not send requests");
