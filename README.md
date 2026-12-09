@@ -17,7 +17,7 @@ Paste into Flow Launcher:
 pm install https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip
 ```
 
-For a local archive, use `pm install <local ZIP path>`. For an installed copy, use `pm update` with the release URL or local archive.
+For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and use `pm update <local ZIP path>`.
 
 ## Usage
 
