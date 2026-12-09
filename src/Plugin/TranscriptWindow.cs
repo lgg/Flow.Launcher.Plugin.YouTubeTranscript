@@ -108,33 +108,34 @@ internal sealed class TranscriptWindow:Window
         }
     }
 
-    internal static Task ShowIndependentAsync(string title,string text,bool timestamps,bool dark,Func<string,CancellationToken,Task<bool>> copy,CancellationToken lifetime,Action<TranscriptWindow>? shown=null)
+    internal static async Task ShowIndependentAsync(string title,string text,bool timestamps,bool dark,Func<string,CancellationToken,Task<bool>> copy,CancellationToken lifetime,Action<TranscriptWindow>? shown=null)
     {
+        lifetime.ThrowIfCancellationRequested();
+        var dispatcher=Application.Current?.Dispatcher ?? throw new InvalidOperationException("Flow Launcher dispatcher unavailable.");
         var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread=new Thread(()=>{
+        TranscriptWindow? window=null;
+        using var registration=lifetime.Register(()=>{
+            if(!dispatcher.HasShutdownStarted)
+                dispatcher.BeginInvoke(new Action(()=>window?.Close()));
+        });
+        // Use the host dispatcher, as Liquid Glass Pro does. Ownerless Show is modeless;
+        // it does not depend on the launcher window remaining visible.
+        await dispatcher.InvokeAsync(()=>{
+            lifetime.ThrowIfCancellationRequested();
+            window=new TranscriptWindow(title,text,timestamps,dark,copy);
+            window.Closed+=(_,_)=>{window=null;completion.TrySetResult();};
             try
             {
-                if(lifetime.IsCancellationRequested){completion.TrySetResult();return;}
-                var dispatcher=Dispatcher.CurrentDispatcher;
-                var window=new TranscriptWindow(title,text,timestamps,dark,copy);
-                window.Closed+=(_,_)=>dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
-                using var registration=lifetime.Register(()=>{
-                    if(!dispatcher.HasShutdownStarted)dispatcher.BeginInvoke(new Action(()=>{if(window.IsVisible)window.Close();}));
-                });
-                if(lifetime.IsCancellationRequested){window.Close();completion.TrySetResult();return;}
-                try
-                {
-                    window.Show();
-                    shown?.Invoke(window);
-                    Dispatcher.Run();
-                }
-                finally{if(window.IsVisible)window.Close();}
-                completion.TrySetResult();
+                window.Show();
+                window.Activate();
+                shown?.Invoke(window);
             }
-            catch(Exception ex){completion.TrySetException(ex);}
-        }){IsBackground=true,Name="YouTube Transcript viewer"};
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return completion.Task;
+            catch
+            {
+                window?.Close();
+                throw;
+            }
+        },DispatcherPriority.Background,lifetime);
+        await completion.Task.ConfigureAwait(false);
     }
 }

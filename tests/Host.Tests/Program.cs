@@ -264,13 +264,56 @@ internal static class Program
             finally{viewer.Close();}
             Check(savedBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"Transcripts",Cache.FileKey(viewerId)+".json")))&&!File.Exists(Path.Combine(dir,"Transcripts",Cache.FileKey(viewerId)+".txt")),"temporary editor never writes cached record or export");
             copyCache.Delete(viewerId);
+            // Exercise the real plugin result action and actual cache, not a substitute viewer delegate.
+            var openId="ZbCdEfGhIjK";
+            var openText=string.Concat(Enumerable.Repeat("Full text 🌍 中文\r\n",3000));
+            var timedText="[00:00:00.000] "+openText;
+            copyCache.Save(new(openId,"fixture","en",openText,DateTimeOffset.UtcNow,"Real open fixture",timedText));
+            var launcher=new Window{Width=320,Height=100,ShowInTaskbar=false};
+            launcher.Show();
+            using(var openPlugin=new Main(()=>provider))
+            {
+                await openPlugin.InitAsync(ctx);
+                try
+                {
+                    foreach(var (action,expected) in new[]{("Open transcript without timestamps",openText),("Open transcript with timestamps",timedText)})
+                    {
+                        launcher.Show();
+                        var rows=await openPlugin.QueryAsync(Q(Video.Url(openId)),default);
+                        if(action=="Open transcript without timestamps")
+                        {
+                            using var locked=new FileStream(Path.Combine(dir,"Transcripts",Cache.FileKey(openId)+".json"),FileMode.Open,FileAccess.Read,FileShare.None);
+                            rows.Single(x=>x.Title==action).Action(new ActionContext());
+                            launcher.Hide();
+                            await Task.Delay(150);
+                        }
+                        else
+                        {
+                            rows.Single(x=>x.Title==action).Action(new ActionContext());
+                            launcher.Hide();
+                        }
+                        await Until(()=>Task.FromResult(Application.Current.Windows.OfType<TranscriptWindow>().Any(x=>x.IsVisible&&x.Title.Contains("Real open fixture"))));
+                        var opened=Application.Current.Windows.OfType<TranscriptWindow>().Single(x=>x.IsVisible&&x.Title.Contains("Real open fixture"));
+                        try
+                        {
+                            Check(opened.Owner==null&&opened.Editor.Text==expected,"real open action reads full saved variant and survives launcher hide");
+                            opened.Editor.Text="temporary";
+                        }
+                        finally{opened.Close();}
+                        Check(copyCache.Read(openId)?.Text==openText&&copyCache.Read(openId)?.TimestampedText==timedText,"real viewer never modifies cache");
+                    }
+                    Check(provider.Calls==2,"opening saved file never requests provider");
+                }
+                finally{launcher.Close();}
+            }
+            copyCache.Delete(openId);
             using(var viewerLifetime=new CancellationTokenSource())
             {
                 var shown=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var running=TranscriptWindow.ShowIndependentAsync("independent","[0:00] Sample",true,true,(_,_)=>Task.FromResult(true),viewerLifetime.Token,window=>{
-                    shown.TrySetResult(window.Owner==null&&window.IsVisible&&window.ShowInTaskbar&&Environment.CurrentManagedThreadId!=uiThread&&Thread.CurrentThread.GetApartmentState()==ApartmentState.STA);
+                    shown.TrySetResult(window.Owner==null&&window.IsVisible&&window.ShowInTaskbar&&Environment.CurrentManagedThreadId==uiThread&&Thread.CurrentThread.GetApartmentState()==ApartmentState.STA);
                 });
-                try{Check(await shown.Task.WaitAsync(TimeSpan.FromSeconds(10)),"independent viewer has its own STA and no owner");}
+                try{Check(await shown.Task.WaitAsync(TimeSpan.FromSeconds(10)),"independent viewer uses host STA and no owner");}
                 finally{viewerLifetime.Cancel();}
                 await running.WaitAsync(TimeSpan.FromSeconds(10));
             }

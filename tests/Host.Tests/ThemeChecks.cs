@@ -23,8 +23,15 @@ internal static class ThemeChecks
         combo.ApplyTemplate();
         var toggle=(ToggleButton)combo.Template.FindName("DropToggle",combo);
         toggle.ApplyTemplate();
-        var frame=(Border)toggle.Template.FindName("ToggleFrame",toggle);
-        Check(Same(frame.Background,bg)&&Same(combo.Foreground,fg),"closed combo template uses palette");
+        var frame=(Border)combo.Template.FindName("ComboChrome",combo);
+        var chevron=(System.Windows.Shapes.Path)combo.Template.FindName("Chevron",combo);
+        var selection=(ContentPresenter)combo.Template.FindName("SelectedContent",combo);
+        Check(Same(frame.Background,bg)&&Same(combo.Foreground,fg)&&frame.BorderThickness.Left==1,"closed combo template uses palette and border");
+        Check(frame.ActualWidth>=combo.ActualWidth-2&&toggle.ActualWidth>=frame.ActualWidth-4,"selector chrome and click target fill control");
+        var arrow=chevron.TranslatePoint(new Point(0,0),combo);
+        var label=selection.TranslatePoint(new Point(0,0),combo);
+        Check(arrow.X>=combo.ActualWidth-32&&arrow.X+chevron.ActualWidth<=combo.ActualWidth&&label.X+selection.ActualWidth<=arrow.X,"chevron right of non-overlapping label");
+        Check(toggle.Style==null&&toggle.OverridesDefaultStyle,"host toggle style cannot override selector layout");
         combo.IsDropDownOpen=true;
         try
         {
@@ -49,6 +56,10 @@ internal static class ThemeChecks
     {
         var panel=new SettingsPanel(new Settings(),_=>Task.CompletedTask);
         var host=new Window{Content=panel,Width=850,Height=700,ShowInTaskbar=false};
+        var poison=new Style(typeof(ToggleButton));
+        poison.Setters.Add(new Setter(Control.HorizontalAlignmentProperty,HorizontalAlignment.Left));
+        poison.Setters.Add(new Setter(FrameworkElement.WidthProperty,12.0));
+        host.Resources[typeof(ToggleButton)]=poison;
         host.Show();
         try
         {
@@ -56,6 +67,9 @@ internal static class ThemeChecks
             {
                 panel.Resources["Color05B"]=fg;panel.Resources["Color04B"]=fg;
                 panel.Resources["Color02B"]=bg;panel.Resources["Color14B"]=fg;
+                panel.Resources["Color07B"]=bg;panel.Resources["Color00B"]=bg;
+                panel.Resources["Color13B"]=fg;panel.Resources["Color15B"]=fg;
+                panel.Resources["Color21B"]=bg;panel.Resources["CustomContextHover"]=bg;
                 panel.ProviderTabs.SelectedIndex=0;
                 await Pump();
                 await VerifyCombo(panel.DefaultProvider,fg,bg);

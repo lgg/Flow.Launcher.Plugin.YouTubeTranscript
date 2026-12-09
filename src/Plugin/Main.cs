@@ -299,6 +299,18 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         Publish();
     }
+    private async Task<Transcript> ReadSavedForOpenAsync(string id,CancellationToken token)
+    {
+        // Atomic cache publication already guarantees complete records; retry only actual
+        // Windows file-sharing/lock contention, never invalid or missing transcripts.
+        for(int attempt=0;;attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try{return ReadSaved(id);}
+            catch(IOException ex) when(attempt<5&&(ex.HResult&0xFFFF) is 32 or 33)
+            {await Task.Delay(100,token).ConfigureAwait(false);}
+        }
+    }
     private bool Open(string id,bool timestamps)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
@@ -306,9 +318,9 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             try
             {
                 var cfg=Volatile.Read(ref settings);
-                var item=ReadSaved(id);
-                var text=item.SelectText(timestamps);
                 var token=lifetime.Token;
+                var item=await ReadSavedForOpenAsync(id,token);
+                var text=item.SelectText(timestamps);
                 await EditorLaunch.OpenAsync(cfg,async()=>{
                     var dispatcher=Application.Current?.Dispatcher;
                     bool dark=false;
@@ -326,7 +338,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 },token);
             }
             catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
-            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
+            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:$"Could not open transcript ({ex.GetType().Name}, 0x{ex.HResult:X8}). See Flow Launcher log.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)
@@ -365,7 +377,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0&&(isCurrent?.Invoke()??true))context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
         catch(Exception ex){Log(ex);}
     }
-    private void Log(Exception ex){try{context.API.LogWarn(nameof(Main),ex.GetType().Name);}catch(Exception){Trace.TraceWarning(ex.GetType().Name);}}
+    private void Log(Exception ex){var detail=$"{ex.GetType().Name} (0x{ex.HResult:X8})";try{context.API.LogWarn(nameof(Main),detail);}catch(Exception){Trace.TraceWarning(detail);}}
     public void Dispose()
     {
         lock(gate)

@@ -4,7 +4,7 @@
   "Name": "YouTube Transcript",
   "Description": "Get YouTube transcripts in Flow Launcher with timestamp variants, background copying, local history and an independent text viewer.",
   "Author": "lgg",
-  "Version": "0.2.1",
+  "Version": "0.2.2",
   "Language": "csharp",
   "Website": "https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript",
   "IcoPath": "Images/icon.png",
