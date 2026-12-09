@@ -3,7 +3,7 @@
 ## Automated gates
 
 - Core: URL parsing, provider request/response fixtures, Unicode, limits, cancellation, atomic cache, case-sensitive filenames, legacy migration, index recovery, locked export refresh and deletion
-- Host: DPAPI, theme resources, query-independent background work, duplicate requests, stale refresh/delete guards and history after restart and recovery from damaged settings
+- Host: DPAPI, provider tabs, mode-specific visibility, default and saved provider selection, required-key validation, theme resources, query-independent background work, duplicate requests, stale refresh/delete guards and history after restart and recovery from damaged settings
 - Packaging: manifest and both DLL versions, required files, ZIP extraction, host SDK exclusion and SHA-256 verification
 - CI publishes a normal release only after a successful master build
 
