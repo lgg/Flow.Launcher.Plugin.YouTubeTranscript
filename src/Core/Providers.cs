@@ -78,7 +78,7 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
             throw new ProviderException("Response has no matching video or transcript paragraphs.");
         var languageLine=lines.Take(12).FirstOrDefault(line=>line.StartsWith("Language: ",StringComparison.Ordinal));
         var language=ProviderJson.Language(languageLine?.Split('·',2)[0]["Language: ".Length..]);
-        return new(id, "YouTube Transcript AI", language, body, DateTimeOffset.UtcNow, title);
+        return new(id, "YouTube Transcript AI", language, body, DateTimeOffset.UtcNow, string.IsNullOrWhiteSpace(title)?null:title);
     }
 }
 
@@ -112,7 +112,7 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
             if (segment.ValueKind != JsonValueKind.Object || !segment.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
                 throw new ProviderException("Invalid transcript segment.");
             var value=text.GetString()!;
-            length+=value.Length+1L;
+            length+=value.Length+(lines.Count>0?1L:0L);
             if(length>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage limit.");
             lines.Add(value);
         }

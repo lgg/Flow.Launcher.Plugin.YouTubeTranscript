@@ -56,6 +56,8 @@ internal static class Program
             store.Save(new Settings{TranscriptAiKey=key});
             Check(!File.ReadAllText(Path.Combine(dir,"Settings.json")).Contains("private-test-key"),"key encrypted");
             Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","key decrypted");
+            try{store.Save(store.Load() with {LocalModel=new string('x',300000)});throw new Exception("oversize settings saved");}catch(InvalidDataException){}
+            Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","oversize settings do not replace valid file");
             store.Save(store.Load() with {Provider="TubeTranscript.com"});
             Check(store.Load().Provider=="TubeTranscript.com","Tube provider persisted");
             using(var plugin=new Main(()=>provider))
@@ -93,6 +95,20 @@ internal static class Program
                 Check(captured?.Provider=="TubeTranscript.com"&&SettingsStore.Unprotect(captured.TranscriptAiKey)=="new-test-key","save preserves settings from another tab");
                 var savedEdit=new SettingsPanel(captured!,_=>Task.CompletedTask);
                 Check(savedEdit.AiKey.Password=="new-test-key","key restored in its provider tab");
+                var first=(SettingsPanel)plugin.CreateSettingPanel();
+                var stale=(SettingsPanel)plugin.CreateSettingPanel();
+                first.AiKey.Password="replacement";
+                first.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(first.SaveButton.IsEnabled));
+                Check(first.StatusText.Text=="Settings saved.","first panel saved");
+                stale.AiKey.Password="stale";
+                stale.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(stale.SaveButton.IsEnabled));
+                Check(stale.StatusText.Text.Contains("another panel")&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="replacement","stale panel cannot overwrite newer settings");
+                first.AiKey.Password="second replacement";
+                first.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(first.SaveButton.IsEnabled));
+                Check(first.StatusText.Text=="Settings saved."&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="second replacement","same panel can save successive revisions");
                 using var search=new CancellationTokenSource();
                 var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
                 Check(provider.Calls==0,"typing does not send requests");

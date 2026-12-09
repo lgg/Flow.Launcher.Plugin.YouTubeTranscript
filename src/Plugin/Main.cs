@@ -53,11 +53,27 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         catch(Exception ex){startupError="Could not initialize transcript storage.";Log(ex);}
     }
-    public Control CreateSettingPanel()=>new SettingsPanel(Volatile.Read(ref settings),async value=>{
-        var target=store??throw new InvalidOperationException();
-        if(cache==null||startupError!=null)throw new InvalidOperationException("Storage is not initialized.");
-        await Task.Run(()=>{lock(settingsGate){lifetime.Token.ThrowIfCancellationRequested();target.Save(value);Volatile.Write(ref settings,value);settingsError=null;}},lifetime.Token);Publish();
-    });
+    public Control CreateSettingPanel()
+    {
+        var revision=Volatile.Read(ref settings);
+        return new SettingsPanel(revision,async value=>{
+            var target=store??throw new InvalidOperationException();
+            if(cache==null||startupError!=null)throw new InvalidOperationException("Storage is not initialized.");
+            await Task.Run(()=>{
+                lock(settingsGate)
+                {
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    if(!ReferenceEquals(revision,Volatile.Read(ref settings)))
+                        throw new ProviderException("Settings changed in another panel. Reopen settings before saving.");
+                    target.Save(value);
+                    Volatile.Write(ref settings,value);
+                    revision=value;
+                    settingsError=null;
+                }
+            },lifetime.Token);
+            Publish();
+        });
+    }
     public Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -108,7 +124,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         if(testProvider!=null)return testProvider();
         var http=new ProviderHttp(client);
-        string Key(string value)=>SettingsStore.Unprotect(value);
+        string Key(string value)
+        {
+            try{return SettingsStore.Unprotect(value);}
+            catch(Exception ex) when(ex is System.Security.Cryptography.CryptographicException or FormatException)
+            {throw new ProviderException("Stored API key could not be decrypted. Replace it in provider settings.");}
+        }
         return cfg.Provider switch{
             "Transcript AI"=>new TranscriptAi(http,Key(cfg.TranscriptAiKey)),
             "YTTranscript.ai"=>new YtTranscript(http,Key(cfg.YtTranscriptKey)),
