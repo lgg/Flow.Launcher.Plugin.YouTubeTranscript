@@ -11,7 +11,10 @@ Check(Video.Parse("https://youtube.com/watch?v="+id+"&v="+id)==null,"duplicate v
 Check(Video.Parse("https://youtube.com:444/watch?v="+id)==null,"port");
 var dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
 try{
-    var cache=new Cache(dir);var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
+    var cache=new Cache(dir);
+    cache.Delete(id);
+    Check(!Directory.Exists(dir)&&cache.Read(id)==null,"deleting a failed first request does not create a cache directory");
+    var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
     cache.Save(new(id,"test","ru",longText,DateTimeOffset.UtcNow));
     Check(cache.Read(id)?.Text==longText,"full Unicode roundtrip");
     Check(cache.ReadSummary(id)?.Characters==longText.Length,"metadata index");
@@ -66,6 +69,32 @@ try{
     File.WriteAllText(Path.Combine(dir,id+".json"),"{}");
     Check(cache.Ids().Contains(id),"corrupt legacy file does not prevent startup");
     cache.Delete(id);Check(!cache.Ids().Any(),"corrupt legacy record can be removed");
+    var legacyPath=Path.Combine(dir,id+".json");
+    var modernPath=Path.Combine(dir,Cache.FileKey(id)+".json");
+    void WriteLegacy(string text)=>File.WriteAllText(legacyPath,System.Text.Json.JsonSerializer.Serialize(new Transcript(id,"test","en",text,DateTimeOffset.UtcNow)));
+    WriteLegacy("valid old record");
+    File.WriteAllText(modernPath,"{broken");
+    Check(cache.Ids().Contains(id)&&cache.Read(id)?.Text=="valid old record","startup migration recovers corrupt destination");
+    Check(!File.Exists(legacyPath),"recovered record migrated");
+    cache.Save(new(id,"test","en","newer record",DateTimeOffset.UtcNow));
+    WriteLegacy("obsolete record");
+    Check(cache.Ids().Contains(id)&&cache.Read(id)?.Text=="newer record"&&!File.Exists(legacyPath),"valid destination takes precedence over obsolete legacy");
+    WriteLegacy("direct recovery");
+    File.WriteAllText(modernPath,"{}");
+    Check(cache.Read(id)?.Text=="direct recovery","direct read recovers valid legacy");
+    cache.Delete(id);Check(!cache.Ids().Any(),"recovered cache deleted");
+    if(OperatingSystem.IsWindows())
+    {
+        WriteLegacy("fallback with locked destination");
+        File.WriteAllText(modernPath,"{broken");
+        using(var locked=new FileStream(modernPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            Check(cache.ReadSummary(id)?.Characters=="fallback with locked destination".Length,"locked migration reads legacy record");
+            Check(File.Exists(legacyPath)&&!File.Exists(Path.Combine(dir,Cache.FileKey(id)+".meta.json")),"failed migration does not index damaged destination");
+        }
+        Check(cache.ReadSummary(id)?.Characters=="fallback with locked destination".Length&&!File.Exists(legacyPath),"migration succeeds after unlock");
+        cache.Delete(id);
+    }
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");
