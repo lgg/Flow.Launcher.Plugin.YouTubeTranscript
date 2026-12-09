@@ -127,6 +127,7 @@ internal partial class SettingsPanel : ScrollViewer
 
     private async void Save(object sender, RoutedEventArgs e)
     {
+        if (!SaveButton.IsEnabled) return;
         SaveButton.IsEnabled = false;
         ProviderTabs.IsEnabled = false;
         StatusText.Text = "Saving…";
@@ -141,12 +142,16 @@ internal partial class SettingsPanel : ScrollViewer
             {
                 if (!Options.Any(option => option.Id == selected) || mode is not ("URL-to-text" or "OpenAI audio"))
                     throw new ProviderException("Select a provider and connection mode.");
-                if (selected == "Transcript AI") _ = ProviderHttp.RequireKey(ai);
-                if (selected == "YTTranscript.ai") _ = ProviderHttp.RequireKey(yt);
+                if (selected == "Transcript AI" || ai.Length > 0)
+                { errorTab=2; _ = ProviderHttp.RequireKey(ai); }
+                if (selected == "YTTranscript.ai" || yt.Length > 0)
+                { errorTab=3; _ = ProviderHttp.RequireKey(yt); }
+                if (local.Length > 0)
+                { errorTab=4; _ = ProviderHttp.RequireKey(local); }
+                errorTab = selected switch { "Transcript AI" => 2, "YTTranscript.ai" => 3, "Local endpoint" => 4, _ => 0 };
                 if (selected == "Local endpoint")
                 {
                     if (localUnreadable && local.Length == 0) throw new ProviderException("Enter a replacement local API key.");
-                    if (local.Length > 0) _ = ProviderHttp.RequireKey(local);
                     if (mode == "URL-to-text") _ = LocalUrlProvider.ValidateEndpoint(endpoint);
                     else
                     {
@@ -173,6 +178,7 @@ internal partial class SettingsPanel : ScrollViewer
             StatusText.Text = "Settings saved.";
         }
         catch (ProviderException ex) { ProviderTabs.SelectedIndex = errorTab; StatusText.Text = ex.Message; }
+        catch (InvalidDataException ex) { StatusText.Text = ex.Message; }
         catch (Exception) { StatusText.Text = "Could not save settings. Check local storage and try again."; }
         finally { ProviderTabs.IsEnabled = true; SaveButton.IsEnabled = true; }
     }

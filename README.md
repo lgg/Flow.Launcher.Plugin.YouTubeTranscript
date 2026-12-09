@@ -2,7 +2,9 @@
   <img src="docs/assets/logo.svg" width="96" alt="YouTube Transcript logo">
   <h1>YouTube Transcript</h1>
   <p>Get YouTube transcripts without leaving Flow Launcher</p>
+  <p><a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip"><strong>Download latest release</strong></a></p>
   <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript"></a>
+  <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/actions/workflows/build.yml"><img alt="Build and tests" src="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/actions/workflows/build.yml/badge.svg"></a>
   <img alt="Flow Launcher 2.1.4+" src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-2563eb">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4">
 </div>
@@ -21,7 +23,7 @@ For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow
 
 ## Usage
 
-1. Open **Settings → Plugins → YouTube Transcript**. TubeTranscript.com is the default for new installations; choose another provider on the General tab and configure it on its own tab
+1. Open **Settings → Plugins → YouTube Transcript** to choose a provider on the General tab and save its settings. New installations default to TubeTranscript.com (no key)
 2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
 3. Select **Copy full transcript** when ready
 
@@ -39,8 +41,8 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 
 | Provider | Requirements |
 | --- | --- |
+| [TubeTranscript.com](https://tubetranscript.com/) | Default; no API key; experimental web integration |
 | [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Free API key; caption text with timestamps |
-| [TubeTranscript.com](https://tubetranscript.com/) | No API key; experimental web integration |
 | [YTTranscript.ai](https://yttranscript.ai/api-docs) | API-enabled paid plan |
 | Local URL API | Existing URL-to-text server |
 | Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg |

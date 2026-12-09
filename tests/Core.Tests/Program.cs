@@ -35,6 +35,16 @@ try{
         }
         Check(File.ReadAllText(cache.Export(id))=="updated with locked export","export regenerated after unlock");
     }
+    if(OperatingSystem.IsWindows())
+    {
+        var previous=cache.Read(id)!;
+        var index=Path.Combine(dir,Cache.FileKey(id)+".meta.json");
+        using(var locked=new FileStream(index,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            try{cache.Save(previous with {Text="new record"});throw new Exception("refresh committed while index could not be invalidated");}catch(IOException){}
+            Check(cache.Read(id)?.Text==previous.Text,"locked index preserves authoritative record");
+        }
+    }
     cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
     Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")),"refresh invalidates metadata and export");
     cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")) && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".meta.json")),"delete");

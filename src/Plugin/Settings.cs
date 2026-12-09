@@ -18,24 +18,33 @@ internal sealed record Settings
 }
 internal sealed class SettingsStore(string path)
 {
+    private const int MaxSettingsBytes=256*1024;
     internal static string Protect(string value) => value.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value),null,DataProtectionScope.CurrentUser));
     internal static string Unprotect(string value) => value.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value),null,DataProtectionScope.CurrentUser));
     public Settings Load()
     {
         if (!File.Exists(path)) return new();
-        if(new FileInfo(path).Length>256*1024)throw new InvalidDataException("Settings file too large.");
-        var value=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid settings.");
+        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(stream.Length>MaxSettingsBytes)throw new InvalidDataException("Settings file too large.");
+        var value=JsonSerializer.Deserialize<Settings>(stream) ?? throw new InvalidDataException("Invalid settings.");
+        Validate(value);
+        return value;
+    }
+    private static void Validate(Settings value)
+    {
         if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg}.Any(x=>x==null))
             throw new InvalidDataException("Invalid null setting.");
         if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "TubeTranscript.com" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
             throw new InvalidDataException("Unknown provider or local mode.");
-        return value;
     }
     public void Save(Settings s)
     {
+        Validate(s);
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(s);
+        if(bytes.Length>MaxSettingsBytes)throw new InvalidDataException("Settings file too large.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s);stream.Flush(true);}File.Move(tmp,path,true);}
+        try{using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes);stream.Flush(true);}File.Move(tmp,path,true);}
         finally{File.Delete(tmp);}
     }
 }
