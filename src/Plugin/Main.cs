@@ -20,6 +20,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private readonly SemaphoreSlim queue=new(1,1);
     private readonly CancellationTokenSource lifetime=new();
     private readonly object gate=new();
+    private readonly HashSet<string> pendingDeletes=new(StringComparer.Ordinal);
     private readonly HttpClient client=ProviderHttp.Create();
     private int disposed;
     private string? startupError;
@@ -111,7 +112,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         lock(gate)
         {
-            if(disposed!=0||cache==null||jobs.ContainsKey(id))return false;
+            if(disposed!=0||cache==null||jobs.ContainsKey(id)||pendingDeletes.Contains(id))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
             var job=new Job(CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token));jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
         }
@@ -126,7 +127,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             job.State="Requesting "+cfg.Provider;Publish();
             var transcript=await Provider(cfg,s=>{job.State=s;Publish();}).GetAsync(id,token);
             token.ThrowIfCancellationRequested();
-            lock(gate){token.ThrowIfCancellationRequested();cache!.Save(transcript);history[id]=Describe(transcript);ready=true;}
+            cache!.Save(transcript,token);history[id]=Describe(transcript);ready=true;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]="Cancelled or timed out. You can retry.";}
         catch(Exception ex){errors[id]=ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.";Log(ex);}
@@ -162,7 +163,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private bool Delete(string id)
     {
-        _=Task.Run(()=>{lock(gate){if(jobs.ContainsKey(id)||disposed!=0)return;try{cache!.Delete(id);history.TryRemove(id,out _);errors.TryRemove(id,out _);}catch(Exception ex){Log(ex);Notice("Delete failed","Check local storage permissions.");}}Publish();});return false;
+        lock(gate){if(jobs.ContainsKey(id)||disposed!=0||!pendingDeletes.Add(id))return false;}
+        _=Task.Run(()=>{
+            try{cache!.Delete(id);history.TryRemove(id,out _);errors.TryRemove(id,out _);}
+            catch(Exception ex){Log(ex);Notice("Delete failed","Check local storage permissions.");}
+            finally{lock(gate)pendingDeletes.Remove(id);Publish();}
+        });return false;
     }
     private void Publish()
     {

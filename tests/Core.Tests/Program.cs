@@ -16,6 +16,11 @@ try{
     Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
     Check(cache.Read(id)?.Text==longText,"previous result preserved");
+    using(var cancelled=new CancellationTokenSource()){
+        cancelled.Cancel();
+        try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
+    }
+    Check(cache.Read(id)?.Text==longText,"cancel preserves result");
     cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")),"delete");
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
