@@ -19,8 +19,9 @@
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ComboBoxItem">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/>
-  <Setter Property="Background" Value="{DynamicResource Color02B}"/>
+  <Setter Property="Background" Value="{DynamicResource Color00B}"/>
   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
   <Setter Property="Padding" Value="10,8"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
@@ -28,50 +29,62 @@
     <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
    </Border>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemFrame" Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
-    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemFrame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemFrame" Property="Background" Value="{DynamicResource Color21B}"/><Setter TargetName="ItemFrame" Property="BorderBrush" Value="{DynamicResource Color13B}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemFrame" Property="Background" Value="{DynamicResource CustomContextHover}"/><Setter TargetName="ItemFrame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ItemFrame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ComboBox">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/>
-  <Setter Property="Background" Value="{DynamicResource Color02B}"/>
-  <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/>
+  <Setter Property="Background" Value="{DynamicResource Color07B}"/>
+  <Setter Property="BorderBrush" Value="{DynamicResource Color13B}"/>
   <Setter Property="BorderThickness" Value="1"/>
   <Setter Property="MinHeight" Value="34"/><Setter Property="Padding" Value="10,5"/>
   <Setter Property="HorizontalAlignment" Value="Stretch"/>
+  <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Setter Property="MaxDropDownHeight" Value="320"/>
   <Setter Property="ItemContainerStyle" Value="{StaticResource {x:Type ComboBoxItem}}"/>
   <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+  <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+  <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
-   <Grid>
-    <ToggleButton x:Name="DropToggle" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
-     <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-      <Border x:Name="ToggleFrame" Background="{Binding Background,RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderBrush="{Binding BorderBrush,RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="1" CornerRadius="5">
-       <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Data="M 0 0 L 4 4 L 8 0" Stroke="{DynamicResource Color05B}" StrokeThickness="1.5"/>
-      </Border>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ToggleFrame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
-       <Trigger Property="IsChecked" Value="True"><Setter TargetName="ToggleFrame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate></ToggleButton.Template>
-    </ToggleButton>
-    <ContentPresenter x:Name="SelectedContent" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
-      TextElement.Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False" Margin="10,5,32,5" VerticalAlignment="Center"/>
+   <Grid SnapsToDevicePixels="True">
+    <Border x:Name="ComboChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
+     <Grid ClipToBounds="True">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+      <ToggleButton x:Name="DropToggle" Grid.ColumnSpan="2" Style="{x:Null}" OverridesDefaultStyle="True"
+       HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" ClickMode="Press"
+       IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+       <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+      </ToggleButton>
+      <ContentPresenter x:Name="SelectedContent" Grid.Column="0" Margin="10,5,0,5" ClipToBounds="True" IsHitTestVisible="False"
+       HorizontalAlignment="Stretch" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+       Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+       ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+       TextElement.Foreground="{TemplateBinding Foreground}"/>
+      <Path x:Name="Chevron" Grid.Column="1" IsHitTestVisible="False" Width="9" Height="5" Stretch="Fill"
+       Data="M 0 0 L 4 4 L 8 0" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5"
+       StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Grid>
+    </Border>
     <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
-      IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
-     <Border x:Name="PopupFrame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5"
-       MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="3">
-      <ScrollViewer x:Name="DropScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
+     IsOpen="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
+     <Border x:Name="PopupFrame" Background="{DynamicResource Color00B}" BorderBrush="{DynamicResource Color13B}" BorderThickness="1" CornerRadius="5"
+      MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="3" SnapsToDevicePixels="True">
+      <ScrollViewer x:Name="DropScroll" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
       </ScrollViewer>
      </Border>
     </Popup>
    </Grid>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ComboChrome" Property="BorderBrush" Value="{DynamicResource Color15B}"/></Trigger>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ComboChrome" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
+    <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="ComboChrome" Property="BorderBrush" Value="{DynamicResource Color05B}"/><Setter TargetName="Chevron" Property="Data" Value="M 0 4 L 4 0 L 8 4"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ComboChrome" Property="Opacity" Value=".55"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>

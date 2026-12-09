@@ -34,7 +34,7 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 - Background transcription and cancellation
 - Local cache, searchable history, refresh and deletion
 - Native background Unicode copying and separate plain/timestamped TXT exports
-- Independent built-in viewer with temporary edits; optional system or custom text editor
+- Independent modeless built-in viewer with temporary edits; optional system or custom text editor
 - Theme-aware settings and viewer, including dropdowns and menus
 - Multiple providers, including self-hosted speech recognition
 

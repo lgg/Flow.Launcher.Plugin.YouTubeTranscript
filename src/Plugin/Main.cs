@@ -326,7 +326,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 },token);
             }
             catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
-            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
+            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:$"Could not open transcript ({ex.GetType().Name}, 0x{ex.HResult:X8}). See Flow Launcher log.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)
@@ -365,7 +365,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0&&(isCurrent?.Invoke()??true))context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
         catch(Exception ex){Log(ex);}
     }
-    private void Log(Exception ex){try{context.API.LogWarn(nameof(Main),ex.GetType().Name);}catch(Exception){Trace.TraceWarning(ex.GetType().Name);}}
+    private void Log(Exception ex){var detail=$"{ex.GetType().Name} (0x{ex.HResult:X8})";try{context.API.LogWarn(nameof(Main),detail);}catch(Exception){Trace.TraceWarning(detail);}}
     public void Dispose()
     {
         lock(gate)
