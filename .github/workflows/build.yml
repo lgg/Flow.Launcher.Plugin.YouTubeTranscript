@@ -1,0 +1,90 @@
+name: Build and release
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [ready_for_review, synchronize]
+  push:
+    branches: [master]
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Validate release ref
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          git fetch origin master
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch master' }
+          git merge-base --is-ancestor HEAD origin/master
+          if ($LASTEXITCODE -ne 0) { throw 'Release commit must be on master' }
+          $manifest = Get-Content src/Plugin/plugin.json -Raw | ConvertFrom-Json
+          if ($env:GITHUB_REF_NAME -ne "v$($manifest.Version)") { throw 'Tag and plugin version differ' }
+      - name: Core regression checks
+        run: dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
+      - name: Host regression checks
+        run: dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release
+      - name: Publish plugin
+        run: dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
+      - name: Validate and package
+        shell: pwsh
+        run: |
+          $manifest = Get-Content package/plugin.json -Raw | ConvertFrom-Json
+          $project = [xml](Get-Content src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -Raw)
+          if ($manifest.Version -ne $project.Project.PropertyGroup.Version) { throw 'Project and manifest versions differ' }
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+            if (!(Test-Path (Join-Path package $file) -PathType Leaf)) { throw "Missing $file" }
+          }
+          if (Test-Path package/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be packaged' }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $zip = 'dist/Flow.Launcher.Plugin.YouTubeTranscript.zip'
+          Compress-Archive -Path package/* -DestinationPath $zip
+          $check = Join-Path $env:RUNNER_TEMP 'flow-yt-package-check'
+          Expand-Archive $zip $check -Force
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+            if (!(Test-Path (Join-Path $check $file) -PathType Leaf)) { throw "Invalid archive: $file" }
+          }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Flow.Launcher.Plugin.YouTubeTranscript.zip" | Set-Content -Encoding ascii "$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: dist/*
+          if-no-files-found: error
+  release:
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin
+          path: dist
+      - name: Verify and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+          version=$(python -c 'import json; print(json.load(open("../src/Plugin/plugin.json"))["Version"])')
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; use a new version."
+            exit 0
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft --prerelease Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

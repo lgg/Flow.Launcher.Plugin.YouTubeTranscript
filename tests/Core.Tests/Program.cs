@@ -1,0 +1,87 @@
+using System.Net;
+using System.Text;
+using YouTubeTranscript.Core;
+const string id="dQw4w9WgXcQ";
+void Check(bool value,string label){if(!value)throw new Exception(label);}
+Check(Video.Parse("https://youtu.be/"+id+"?t=10")==id,"short");
+Check(Video.Parse("https://www.youtube.com/shorts/"+id)==id,"shorts");
+Check(Video.Parse("https://youtube.com.evil.example/watch?v="+id)==null,"spoofed host");
+Check(Video.Parse("https://youtube.com/watch?v="+id+"&v="+id)==null,"duplicate v");
+Check(Video.Parse("https://youtube.com:444/watch?v="+id)==null,"port");
+var dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+try{
+    var cache=new Cache(dir);var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
+    cache.Save(new(id,"test","ru",longText,DateTimeOffset.UtcNow));
+    Check(cache.Read(id)?.Text==longText,"full Unicode roundtrip");
+    Check(cache.ReadSummary(id)?.Characters==longText.Length,"metadata index");
+    File.WriteAllText(Path.Combine(dir,id+".meta.json"),"broken");
+    Check(cache.ReadSummary(id)?.Characters==longText.Length,"corrupt index rebuilt");
+    Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
+    try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
+    Check(cache.Read(id)?.Text==longText,"previous result preserved");
+    using(var cancelled=new CancellationTokenSource()){
+        cancelled.Cancel();
+        try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
+    }
+    Check(cache.Read(id)?.Text==longText,"cancel preserves result");
+    cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
+    Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,id+".txt")),"refresh invalidates metadata and export");
+    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")) && !File.Exists(Path.Combine(dir,id+".meta.json")),"delete");
+}finally{Directory.Delete(dir,true);}
+using var client=new HttpClient(new Fixture((r)=>{
+    Check(r.Headers.Authorization?.Parameter=="test","header auth");
+    Check(r.RequestUri?.AbsoluteUri=="https://yttranscript.ai/api/v1/transcripts","fixed endpoint");
+    Check(r.Method==HttpMethod.Post,"POST method");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.GetProperty("ids")[0].GetString()==id,"exact video ID");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"lang\":\"ru\",\"title\":\"Example\",\"transcript\":[{\"text\":\"Привет 🌍\"},{\"text\":\"中文\"}]}]}",Encoding.UTF8,"application/json")};
+}));
+var result=await new YtTranscript(new ProviderHttp(client),"test").GetAsync(id,CancellationToken.None);
+Check(result.Text=="Привет 🌍\n中文" && result.Language=="ru" && result.Title=="Example","API Unicode and metadata");
+using var ai=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri?.AbsoluteUri=="https://youtube-transcript.ai/transcript/"+id+".txt","AI API URL");
+    return new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\n\nSource video: https://www.youtube.com/watch?v="+id+"\nLanguage: ru · Duration: 0:10 · Words: 2\n\n[0:00] Привет 🌍",Encoding.UTF8,"text/markdown")};
+}));
+Check((await new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,CancellationToken.None)).Text.EndsWith("Привет 🌍"),"Markdown API");
+Check(SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions").IsLoopback,"loopback");
+try{SpeechEndpoint.ValidateEndpoint("http://example.com/v1/audio/transcriptions");throw new Exception("insecure endpoint accepted");}catch(ProviderException){}
+var localUri=LocalUrlProvider.ValidateEndpoint("http://127.0.0.1:8000/transcribe");
+using var local=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri==localUri && r.Method==HttpMethod.Post && r.Headers.Authorization==null,"local endpoint");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.GetProperty("url").GetString()==Video.Url(id),"local canonical URL");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"Привет 🌍\",\"language\":\"ru\"}",Encoding.UTF8,"application/json")};
+}));
+Check((await new LocalUrlProvider(new ProviderHttp(local),localUri,null,null).GetAsync(id,CancellationToken.None)).Text=="Привет 🌍","local URL API");
+using var mismatch=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\"jNQXAC9IVRw\",\"text\":\"wrong\"}")}));
+try{await new LocalUrlProvider(new ProviderHttp(mismatch),localUri,null,null).GetAsync(id,CancellationToken.None);throw new Exception("wrong video accepted");}catch(ProviderException){}
+try{LocalUrlProvider.ValidateEndpoint("http://example.com/transcribe");throw new Exception("insecure local URL accepted");}catch(ProviderException){}
+using var limited=new HttpClient(new Fixture(_=>new(HttpStatusCode.TooManyRequests)));
+try{await new YtTranscript(new ProviderHttp(limited),"test").GetAsync(id,CancellationToken.None);throw new Exception("quota accepted");}catch(ProviderException){}
+async Task Reject(Func<Task> action,Type type)
+{
+    try{await action();}catch(Exception ex) when(type.IsInstanceOfType(ex)){return;}
+    throw new Exception("Expected "+type.Name);
+}
+using var wrongAi=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Wrong\nSource video: https://www.youtube.com/watch?v=jNQXAC9IVRw\n[0:00] Wrong")}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(wrongAi),"test").GetAsync(id,default),typeof(ProviderException));
+using var html=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("<html>login required</html>")}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(html),"test").GetAsync(id,default),typeof(ProviderException));
+using var redirect=new HttpClient(new Fixture(_=>new(HttpStatusCode.Redirect)));
+await Reject(()=>new TranscriptAi(new ProviderHttp(redirect),"test").GetAsync(id,default),typeof(ProviderException));
+using var cancelledHttp=new CancellationTokenSource();
+cancelledHttp.Cancel();
+await Reject(()=>new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,cancelledHttp.Token),typeof(OperationCanceledException));
+using var speech=new HttpClient(new Fixture(r=>{
+    Check(r.Method==HttpMethod.Post&&r.Content is MultipartFormDataContent,"speech multipart");
+    var parts=(MultipartFormDataContent)r.Content!;
+    Check(parts.Any(x=>x.Headers.ContentDisposition?.Name?.Trim('"')=="file"&&x.Headers.ContentType?.MediaType=="audio/mpeg"),"speech audio MIME");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"text\":\"complete 🌍\"}")};
+}));
+using var sample=new MemoryStream([1,2,3]);
+Check(await new SpeechEndpoint(new ProviderHttp(speech),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(sample,"audio.mp3",default)=="complete 🌍","local speech result");
+Console.WriteLine("Core checks passed.");
+sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(response(request));}
+}

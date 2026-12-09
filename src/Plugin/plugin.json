@@ -1,0 +1,13 @@
+{
+  "ID": "89d04b9f-6a67-4b13-bbca-87671394ed58",
+  "ActionKeyword": "yt",
+  "Name": "YouTube Transcript",
+  "Description": "Get YouTube video transcripts directly in Flow Launcher with background transcription, local caching, and one-click clipboard copying.",
+  "Author": "lgg",
+  "Version": "0.1.0",
+  "Language": "csharp",
+  "Website": "https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript",
+  "IcoPath": "Images/icon.png",
+  "ExecuteFileName": "Flow.Launcher.Plugin.YouTubeTranscript.dll",
+  "MinimumAppVersion": "2.1.4"
+}

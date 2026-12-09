@@ -1,0 +1,176 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace YouTubeTranscript.Core;
+public sealed record Transcript(string Id, string Source, string Language, string Text, DateTimeOffset Created, string? Title = null);
+public interface IVideoProvider
+{
+    Task<Transcript> GetAsync(string id, CancellationToken token);
+}
+public sealed class ProviderException(string message) : Exception(message);
+
+public sealed class ProviderHttp(HttpClient client)
+{
+    public const int MaxResponseBytes = 64 * 1024 * 1024;
+    public async Task<(HttpStatusCode Status, string Body)> Send(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new ProviderException(response.StatusCode switch {
+                HttpStatusCode.Unauthorized => "API key rejected.",
+                HttpStatusCode.Forbidden => "Provider denied access.",
+                HttpStatusCode.TooManyRequests => "Provider rate limit reached. Retry later.",
+                HttpStatusCode.NotFound => "Video or transcript unavailable.",
+                HttpStatusCode.PaymentRequired => "Provider quota or payment required.",
+                _ => $"Provider returned HTTP {(int)response.StatusCode}."
+            });
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+            throw new ProviderException("No available captions.");
+        if (response.Content.Headers.ContentLength > MaxResponseBytes)
+            throw new ProviderException("Response exceeds the 64 MiB safety limit.");
+        using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int n;
+        while ((n = await stream.ReadAsync(chunk, ct)) != 0)
+        {
+            if (buffer.Length + n > MaxResponseBytes) throw new ProviderException("Response exceeds the 64 MiB safety limit.");
+            buffer.Write(chunk, 0, n);
+        }
+        var body = new UTF8Encoding(false, true).GetString(buffer.ToArray()).TrimStart('\uFEFF');
+        if (string.IsNullOrWhiteSpace(body)) throw new ProviderException("Provider returned no text.");
+        return (response.StatusCode, body);
+    }
+    public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(ch=>char.IsWhiteSpace(ch)||char.IsControl(ch)) ? key : throw new ProviderException("Configure the provider API key.");
+}
+
+public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
+{
+    public async Task<Transcript> GetAsync(string id, CancellationToken ct)
+    {
+        _ = Video.Url(id);
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://youtube-transcript.ai/transcript/{id}.txt");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
+        var (status, body) = await http.Send(req, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
+        if (!body.StartsWith("# Transcript:", StringComparison.Ordinal)) throw new ProviderException("Unexpected transcript format.");
+        var firstLine = body.Split('\n', 2)[0].TrimEnd('\r');
+        var title = firstLine["# Transcript:".Length..].Trim();
+        var lines = body.Split('\n');
+        var expected = "Source video: " + Video.Url(id);
+        if (!lines.Take(12).Any(line => line.TrimEnd('\r') == expected) ||
+            !lines.Any(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"^\[\d+:\d{2}(?::\d{2})?\]\s+\S")))
+            throw new ProviderException("Response has no matching video or transcript paragraphs.");
+        var languageLine=lines.Take(12).FirstOrDefault(line=>line.StartsWith("Language: ",StringComparison.Ordinal));
+        var language=languageLine?.Split('·',2)[0]["Language: ".Length..].Trim() ?? "auto";
+        return new(id, "YouTube Transcript AI", language, body, DateTimeOffset.UtcNow, title);
+    }
+}
+
+public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
+{
+    public async Task<Transcript> GetAsync(string id, CancellationToken ct)
+    {
+        _ = Video.Url(id);
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://yttranscript.ai/api/v1/transcripts");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
+        req.Content = new StringContent(JsonSerializer.Serialize(new { ids = new[] { id } }), Encoding.UTF8, "application/json");
+        var (status, body) = await http.Send(req, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            throw new ProviderException("Provider did not return a transcript.");
+        var entries = data.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object &&
+            x.TryGetProperty("videoId", out var value) && value.ValueKind == JsonValueKind.String &&
+            value.GetString() == id).ToArray();
+        if (entries.Length != 1) throw new ProviderException("No matching transcript available.");
+        var entry = entries[0];
+        if (!entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
+            throw new ProviderException("No transcript segments available.");
+        var lines = new List<string>();
+        foreach (var segment in segments.EnumerateArray())
+        {
+            if (segment.ValueKind != JsonValueKind.Object || !segment.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
+                throw new ProviderException("Invalid transcript segment.");
+            lines.Add(text.GetString()!);
+        }
+        var complete = string.Join("\n", lines);
+        if (string.IsNullOrWhiteSpace(complete)) throw new ProviderException("No transcript available.");
+        return new(id, "YTTranscript.ai", ReadString(entry,"lang") ?? "auto", complete, DateTimeOffset.UtcNow, ReadString(entry,"title"));
+    }
+    private static string? ReadString(JsonElement item,string name) =>
+        item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+// This is the plugin's documented contract for a user-operated URL-to-text service,
+// not an undocumented endpoint of any third-party site.
+public sealed class LocalUrlProvider(ProviderHttp http, Uri endpoint, string? key, string? model) : IVideoProvider
+{
+    public static Uri ValidateEndpoint(string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new ProviderException("Use an HTTPS URL or an HTTP loopback endpoint, without credentials or query parameters.");
+        return uri;
+    }
+    public async Task<Transcript> GetAsync(string id, CancellationToken ct)
+    {
+        var url = Video.Url(id);
+        using var request = new HttpRequestMessage(HttpMethod.Post, ValidateEndpoint(endpoint.AbsoluteUri));
+        if (!string.IsNullOrWhiteSpace(key))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
+        var payload = new Dictionary<string,string> { ["url"] = url, ["videoId"] = id };
+        if (!string.IsNullOrWhiteSpace(model)) payload["model"] = model;
+        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var (status, body) = await http.Send(request, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("The local URL service must return a completed HTTP 200 response.");
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("videoId",out var returnedId) || returnedId.ValueKind != JsonValueKind.String || returnedId.GetString() != id ||
+            !root.TryGetProperty("text",out var text) || text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString()))
+            throw new ProviderException("Invalid or mismatched local transcript.");
+        return new(id, "Local URL API", ReadString(root,"language") ?? "auto", text.GetString()!, DateTimeOffset.UtcNow, ReadString(root,"title"));
+    }
+    private static string? ReadString(JsonElement item,string name) =>
+        item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model, string? key)
+{
+    public static Uri ValidateEndpoint(string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            !uri.AbsolutePath.EndsWith("/audio/transcriptions", StringComparison.Ordinal))
+            throw new ProviderException("Use an HTTPS transcription endpoint or HTTP loopback endpoint ending in /audio/transcriptions.");
+        return uri;
+    }
+    public async Task<string> TranscribeAsync(Stream audio, string fileName, CancellationToken ct)
+    {
+        var target = ValidateEndpoint(endpoint.AbsoluteUri);
+        if (string.IsNullOrWhiteSpace(model)) throw new ProviderException("Set the speech model ID.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, target);
+        if (!string.IsNullOrWhiteSpace(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
+        using var form = new MultipartFormDataContent();
+        var file = new StreamContent(audio);
+        file.Headers.ContentType = new MediaTypeHeaderValue("audio/mpeg");
+        form.Add(file, "file", Path.GetFileName(fileName));
+        form.Add(new StringContent(model), "model");
+        form.Add(new StringContent("json"), "response_format");
+        request.Content = form;
+        var (status, body) = await http.Send(request, ct);
+        if(status!=HttpStatusCode.OK)throw new ProviderException("Speech API must return a completed HTTP 200 response.");
+        using var doc = JsonDocument.Parse(body);
+        var root=doc.RootElement;
+        var text=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
+        return !string.IsNullOrWhiteSpace(text) ? text : throw new ProviderException("No speech detected.");
+    }
+}
