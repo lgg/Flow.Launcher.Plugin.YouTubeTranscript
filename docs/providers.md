@@ -12,13 +12,13 @@ Free web use does not imply free or authorized programmatic access.
 The selected provider is used explicitly, without fallback to another service. TubeTranscript.com is experimental and may change or become unavailable.
 
 ## TubeTranscript.com (experimental)
-No account, API key or local tools are required by the adapter. It retrieves existing captions via an unofficial web endpoint, so availability may change. The request and response format were captured in a browser and covered by synthetic tests; independent live access from the installed plugin remains unverified. No browser credentials or access-control bypasses are used. See [manual acceptance](validation.md).
+No account, API key or local tools are required by the adapter. Segment start/end fields are retained as real start timecodes in the timed variant. It retrieves existing captions via an unofficial web endpoint, so availability may change. The request and response format were captured in a browser and covered by synthetic tests; independent live access from the installed plugin remains unverified. No browser credentials or access-control bypasses are used. See [manual acceptance](validation.md).
 
 ## YouTube Transcript AI
-GET https://youtube-transcript.ai/transcript/{videoId}.txt with a personal Bearer key. Full UTF-8 timestamped Markdown. Captions are required by the documented API. Repeated requests count toward quota, even if cached remotely.
+GET https://youtube-transcript.ai/transcript/{videoId}.txt with a personal Bearer key. Full UTF-8 timestamped Markdown; the plugin separates caption paragraphs from metadata and provides both text variants. Captions are required by the documented API. Repeated requests count toward quota, even if cached remotely.
 
 ## YTTranscript.ai
-POST https://yttranscript.ai/api/v1/transcripts with a personal Bearer key and JSON {"ids":["dQw4w9WgXcQ"]}. Response: success, data array, matching videoId, title, lang, transcript array of text/offset/duration. No key is shipped with the plugin. Free web access does not include API access. Vendor advises server-side key handling; keep personal keys local and do not embed them in distributed code or browser scripts.
+POST https://yttranscript.ai/api/v1/transcripts with a personal Bearer key and JSON {"ids":["dQw4w9WgXcQ"]}. Response: success, data array, matching videoId, title, lang, transcript array of text/offset/duration (seconds). Both variants are available when all nonempty segments contain valid offsets. No key is shipped with the plugin. Free web access does not include API access. Vendor advises server-side key handling; keep personal keys local and do not embed them in distributed code or browser scripts.
 
 ## Local / self-hosted
 No model, server, GPU runtime, or AI dependency is installed or launched by the plugin.
@@ -28,10 +28,10 @@ Configure the exact endpoint, e.g. http://127.0.0.1:8000/transcribe, optional Be
 
 Request: POST JSON {"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","videoId":"dQw4w9WgXcQ","model":"optional-model"}
 Response: HTTP 200 JSON {"videoId":"dQw4w9WgXcQ","text":"Full transcript","language":"en","title":"Optional title"}
-The server handles audio retrieval and recognition. The plugin does not ship a gateway server. Return a completed response.
+Optional `timestampedText` (string) supplies a second, timestamped representation; omit it if unavailable. `text` is the plain variant. The server handles audio retrieval and recognition. The plugin does not ship a gateway server. Return a completed response.
 
 ### OpenAI-compatible audio
-Configure an existing endpoint ending in /audio/transcriptions, model ID, optional key and trusted user-installed yt-dlp and FFmpeg executable paths. The plugin fetches and segments audio, submits multipart requests, and joins the returned text. No automatic installation. Use URL-to-text if no local audio tooling is desired.
+Configure an existing endpoint ending in /audio/transcriptions, model ID, optional key and trusted user-installed yt-dlp and FFmpeg executable paths. The plugin fetches and segments audio, submits multipart requests, and joins the returned text. This JSON mode returns plain text only; no timestamps are fabricated. No automatic installation. Use URL-to-text if no local audio tooling is desired.
 
 Loopback HTTP or HTTPS only, no redirects, no secrets in logs. No hidden fallback.
 

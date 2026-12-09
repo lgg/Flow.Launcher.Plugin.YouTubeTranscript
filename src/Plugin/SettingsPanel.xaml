@@ -81,29 +81,39 @@
        <ComboBox x:Name="DefaultProvider" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Default provider" SelectionChanged="ProviderChanged"/>
       </StackPanel>
      </Border>
+     <Border Style="{StaticResource Card}"><StackPanel>
+      <TextBlock Text="Open transcript" Style="{StaticResource Heading}"/>
+      <TextBlock Text="Choose how to open saved text. The built-in window is independent of the launcher; edits are temporary and never change the cached transcript." Style="{StaticResource Description}"/>
+      <ComboBox x:Name="ViewerMode" AutomationProperties.Name="Transcript viewer" SelectionChanged="ViewerModeChanged"/>
+      <StackPanel x:Name="EditorOptions" Margin="0,10,0,0">
+       <TextBlock Text="Editor executable" Style="{StaticResource FieldLabel}"/>
+       <DockPanel><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseEditor" Margin="8,0,0,0"/><TextBox x:Name="EditorPath" AutomationProperties.Name="Editor executable path"/></DockPanel>
+       <TextBlock Text="Select an installed text editor, e.g. Notepad++ or Notepad. External editors open a derived TXT export, not the cache." Foreground="{DynamicResource Color04B}" Margin="0,6,0,0"/>
+      </StackPanel>
+     </StackPanel></Border>
      <TextBlock Text="Available providers" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,10"/>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="1" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
-      <StackPanel><TextBlock Text="TubeTranscript.com" FontWeight="SemiBold"/><TextBlock Text="No API key or local tools · Experimental web integration" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel><TextBlock Text="TubeTranscript.com" FontWeight="SemiBold"/><TextBlock Text="No API key · With and without timestamps · Experimental" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
      </DockPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="2" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
-      <StackPanel><TextBlock Text="YouTube Transcript AI" FontWeight="SemiBold"/><TextBlock Text="Free API key · Up to 10 requests/day · Captions" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel><TextBlock Text="YouTube Transcript AI" FontWeight="SemiBold"/><TextBlock Text="Free API key · Captions with and without timestamps" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
      </DockPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="3" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
-      <StackPanel><TextBlock Text="YTTranscript.ai" FontWeight="SemiBold"/><TextBlock Text="Paid API plan · Captions · No local tools" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel><TextBlock Text="YTTranscript.ai" FontWeight="SemiBold"/><TextBlock Text="Paid API plan · Captions with and without timestamps" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
      </DockPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="4" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
-      <StackPanel><TextBlock Text="Local / self-hosted" FontWeight="SemiBold"/><TextBlock Text="Existing server · Optional API key · Audio recognition" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel><TextBlock Text="Local / self-hosted" FontWeight="SemiBold"/><TextBlock Text="Existing server · Text; timestamps optional in URL mode" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
      </DockPanel></Border>
     </StackPanel>
    </TabItem>
    <TabItem Header="TubeTranscript.com">
     <Border Style="{StaticResource Card}"><StackPanel>
      <TextBlock Text="TubeTranscript.com" Style="{StaticResource Heading}"/>
-     <TextBlock Text="Retrieve captions through the public web service. No account or API key is required." Style="{StaticResource Description}"/>
+     <TextBlock Text="Retrieve captions with or without timestamps. No account or API key is required." Style="{StaticResource Description}"/>
      <TextBlock Text="Requirements" FontWeight="SemiBold" Margin="0,0,0,6"/>
      <TextBlock Text="Internet access and an accessible video with captions. No local models, yt-dlp or FFmpeg." Margin="0,0,0,12"/>
      <TextBlock Text="Experimental integration: the unofficial endpoint may change or become unavailable. No automatic fallback or retries." Foreground="{DynamicResource Color04B}" Margin="0,0,0,12"/>
@@ -114,7 +124,7 @@
    <TabItem Header="Transcript AI">
     <Border Style="{StaticResource Card}"><StackPanel>
      <TextBlock Text="YouTube Transcript AI" Style="{StaticResource Heading}"/>
-     <TextBlock Text="Official API for timestamped caption text. No local tools or models." Style="{StaticResource Description}"/>
+     <TextBlock Text="Official API for captions with or without timestamps. No local tools or models." Style="{StaticResource Description}"/>
      <TextBlock Text="Requirements" FontWeight="SemiBold" Margin="0,0,0,6"/>
      <TextBlock Text="A personal API key, internet access and available captions. The free plan offers 10 requests per day; limits may change."/>
      <TextBlock Style="{StaticResource FieldLabel}" Text="API key"/>
@@ -127,7 +137,7 @@
    <TabItem Header="YTTranscript.ai">
     <Border Style="{StaticResource Card}"><StackPanel>
      <TextBlock Text="YTTranscript.ai" Style="{StaticResource Heading}"/>
-     <TextBlock Text="Official caption API. No local audio tools or models." Style="{StaticResource Description}"/>
+     <TextBlock Text="Official caption API with segment timestamps when returned. No local audio tools or models." Style="{StaticResource Description}"/>
      <TextBlock Text="Requirements" FontWeight="SemiBold" Margin="0,0,0,6"/>
      <TextBlock Text="A personal API key from an API-enabled paid plan, internet access and available captions. Free website access does not include API access."/>
      <TextBlock Style="{StaticResource FieldLabel}" Text="API key"/>

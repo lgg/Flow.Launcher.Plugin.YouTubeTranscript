@@ -15,6 +15,8 @@ internal sealed record Settings
     public string LocalModel {get;init;} = "";
     public string Extractor {get;init;} = "";
     public string Ffmpeg {get;init;} = "";
+    public string ViewerMode {get;init;} = "Built-in";
+    public string EditorPath {get;init;} = "";
 }
 internal sealed class SettingsStore(string path)
 {
@@ -35,10 +37,12 @@ internal sealed class SettingsStore(string path)
     }
     private static void Validate(Settings value)
     {
-        if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg}.Any(x=>x==null))
+        if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg,value.ViewerMode,value.EditorPath}.Any(x=>x==null))
             throw new InvalidDataException("Invalid null setting.");
         if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "TubeTranscript.com" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
             throw new InvalidDataException("Unknown provider or local mode.");
+        if(value.ViewerMode is not ("Built-in" or "System default" or "Custom executable"))
+            throw new InvalidDataException("Unknown transcript viewer.");
     }
     public void Save(Settings s)
     {

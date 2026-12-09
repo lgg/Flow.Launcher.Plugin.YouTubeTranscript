@@ -2,12 +2,12 @@ using System.Text;
 using System.Text.Json;
 
 namespace YouTubeTranscript.Core;
-public sealed record TranscriptSummary(string Id,string Source,string Language,int Characters,DateTimeOffset Created,string? Title);
+public sealed record TranscriptSummary(string Id,string Source,string Language,int Characters,DateTimeOffset Created,string? Title,bool HasTimestamps=false);
 public sealed class Cache(string root)
 {
     private readonly object diskGate = new();
     public const int MaxCharacters = 64 * 1024 * 1024;
-    private const long MaxCacheBytes = 6L * MaxCharacters + 1024 * 1024;
+    private const long MaxCacheBytes = 12L * MaxCharacters + 1024 * 1024;
 
     // Hex encoding distinguishes case-sensitive video IDs on Windows filesystems.
     public static string FileKey(string id)
@@ -17,9 +17,9 @@ public sealed class Cache(string root)
     }
     private string FileFor(string id)=>Path.Combine(root,FileKey(id)+".json");
     private string LegacyFor(string id)=>Path.Combine(root,id+".json");
-    private sealed record IndexEntry(TranscriptSummary Summary,long Length,long LastWriteTicks);
+    private sealed record IndexEntry(TranscriptSummary Summary,long Length,long LastWriteTicks,int Schema=0);
     private string IndexPath(string id) => Path.ChangeExtension(FileFor(id),".meta.json");
-    public static TranscriptSummary Describe(Transcript t) => new(t.Id,t.Source,t.Language,t.Text.Length,t.Created,t.Title);
+    public static TranscriptSummary Describe(Transcript t) => new(t.Id,t.Source,t.Language,t.Text.Length,t.Created,t.Title,t.TimestampedText!=null);
     private static bool ValidText(string? text)
     {
         if(string.IsNullOrWhiteSpace(text)||text.Length>MaxCharacters||text.Contains('\0'))return false;
@@ -36,8 +36,8 @@ public sealed class Cache(string root)
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
         var value=JsonSerializer.Deserialize<Transcript>(stream);
         return value!=null&&Video.ValidId(value.Id)&&!string.IsNullOrWhiteSpace(value.Source)&&!string.IsNullOrWhiteSpace(value.Language)
-            &&ValidText(value.Text)
-            ?value:throw new InvalidDataException("Invalid cached transcript.");
+            &&ValidText(value.Text)&&(value.TimestampedText==null||ValidText(value.TimestampedText))
+            ?TranscriptFormats.UpgradeLegacy(value):throw new InvalidDataException("Invalid cached transcript.");
     }
     private static Transcript? ReadMatching(string path,string id)
     {
@@ -83,11 +83,13 @@ public sealed class Cache(string root)
     {
         DeleteIfPresent(Path.ChangeExtension(path,".meta.json"));
         DeleteIfPresent(Path.ChangeExtension(path,".txt"));
+        DeleteIfPresent(Path.ChangeExtension(path,".timed.txt"));
     }
     private static void TryDeleteExport(string path)
     {
-        try{File.Delete(Path.ChangeExtension(path,".txt"));}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+        foreach(var extension in new[]{".txt",".timed.txt"})
+            try{File.Delete(Path.ChangeExtension(path,extension));}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
     }
     private void TryMigrate(string legacy,string id)
     {
@@ -129,7 +131,7 @@ public sealed class Cache(string root)
                     if(File.Exists(idx)&&new FileInfo(idx).Length<=65536)
                     {
                         var value=JsonSerializer.Deserialize<IndexEntry>(File.ReadAllText(idx));
-                        if(value?.Summary is {} summary && summary.Id==id && !string.IsNullOrWhiteSpace(summary.Source) && !string.IsNullOrWhiteSpace(summary.Language) && summary.Characters>0 && summary.Characters<=MaxCharacters
+                        if(value?.Schema==2&&value.Summary is {} summary && summary.Id==id && !string.IsNullOrWhiteSpace(summary.Source) && !string.IsNullOrWhiteSpace(summary.Language) && summary.Characters>0 && summary.Characters<=MaxCharacters
                            && value.Length==stat.Length && value.LastWriteTicks==stat.LastWriteTimeUtc.Ticks)return summary;
                     }
                 }
@@ -148,7 +150,7 @@ public sealed class Cache(string root)
         {
             var stat=new FileInfo(FileFor(summary.Id));
             if(!stat.Exists)return;
-            Atomic(IndexPath(summary.Id),stream=>JsonSerializer.Serialize(stream,new IndexEntry(summary,stat.Length,stat.LastWriteTimeUtc.Ticks)),default);
+            Atomic(IndexPath(summary.Id),stream=>JsonSerializer.Serialize(stream,new IndexEntry(summary,stat.Length,stat.LastWriteTimeUtc.Ticks,2)),default);
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
     }
@@ -172,7 +174,7 @@ public sealed class Cache(string root)
         lock (diskGate)
         {
             token.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || !ValidText(item.Text))
+            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || !ValidText(item.Text) || (item.TimestampedText!=null&&!ValidText(item.TimestampedText)))
                 throw new InvalidDataException("Empty, oversized or invalid Unicode transcript.");
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
@@ -197,13 +199,14 @@ public sealed class Cache(string root)
         }
         finally { File.Delete(temp); }
     }
-    public string Export(string id)
+    public string Export(string id,bool timestamps=false)
     {
         lock(diskGate)
         {
             var item=Read(id)??throw new FileNotFoundException("Transcript no longer exists.");
-            var path=Path.ChangeExtension(FileFor(id),".txt");
-            Atomic(path,stream=>{using var writer=new StreamWriter(stream,new UTF8Encoding(false),leaveOpen:true);writer.Write(item.Text);},default);
+            var text=item.SelectText(timestamps);
+            var path=Path.ChangeExtension(FileFor(id),timestamps?".timed.txt":".txt");
+            Atomic(path,stream=>{using var writer=new StreamWriter(stream,new UTF8Encoding(false),leaveOpen:true);writer.Write(text);},default);
             return path;
         }
     }

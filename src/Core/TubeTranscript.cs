@@ -43,6 +43,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
                !data.TryGetProperty("transcripts",out var segments)||segments.ValueKind!=JsonValueKind.Array)
                 throw new ProviderException("TubeTranscript response has no caption segments.");
             var output=new StringBuilder();
+            var timed=new StringBuilder();
             double previousStart=-1;
             foreach(var segment in segments.EnumerateArray())
             {
@@ -55,14 +56,12 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
                 previousStart=start;
                 var text=content.GetString()!.Trim();
                 if(text.Length==0)continue;
-                if((long)output.Length+text.Length+(output.Length>0?1:0)>Cache.MaxCharacters)
-                    throw new ProviderException("TubeTranscript response exceeds the storage limit.");
-                if(output.Length>0)output.Append(' ');
-                output.Append(text);
+                TranscriptFormats.Append(output,text," ");
+                TranscriptFormats.Append(timed,TranscriptFormats.Stamp(start)+" "+text,"\n");
             }
             if(output.Length==0)throw new ProviderException("TubeTranscript returned no captions.");
             var title=ReadString(root,"title");
-            return new(id,"TubeTranscript.com","auto",output.ToString(),DateTimeOffset.UtcNow,string.IsNullOrWhiteSpace(title)?null:title);
+            return new(id,"TubeTranscript.com","auto",output.ToString(),DateTimeOffset.UtcNow,string.IsNullOrWhiteSpace(title)?null:title,timed.ToString());
         }
         catch(JsonException){throw new ProviderException("Invalid TubeTranscript JSON response.");}
     }
@@ -76,6 +75,6 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
         bool valid=field.ValueKind==JsonValueKind.String
             ?double.TryParse(field.GetString(),NumberStyles.Float,CultureInfo.InvariantCulture,out value)
             :field.ValueKind==JsonValueKind.Number&&field.TryGetDouble(out value);
-        return valid&&double.IsFinite(value)&&value>=0;
+        return valid&&TranscriptFormats.ValidSeconds(value);
     }
 }

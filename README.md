@@ -25,7 +25,7 @@ For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow
 
 1. Open **Settings → Plugins → YouTube Transcript** to choose a provider on the General tab and save its settings. New installations default to TubeTranscript.com (no key); use an official API if the experimental endpoint is unavailable
 2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
-3. Select **Copy full transcript** when ready
+3. Copy or open the transcript with or without timestamps when available
 
 Use `yt` alone to paste a link from the clipboard or browse saved transcripts. Search history by title or video ID. Jobs continue when the launcher is hidden; exiting Flow Launcher cancels running work.
 
@@ -33,19 +33,22 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 
 - Background transcription and cancellation
 - Local cache, searchable history, refresh and deletion
-- Background native Unicode clipboard copying and UTF-8 TXT export
+- Native background Unicode copying and separate plain/timestamped TXT exports
+- Independent built-in viewer with temporary edits; optional system or custom text editor
 - Native light and dark themes with separate provider settings tabs
 - Multiple providers, including self-hosted speech recognition
+
+The built-in viewer is the default. Change it in **General → Open transcript** to the system TXT association or an installed editor executable. Temporary edits never modify cached text. Older captions without stored timings need retranscription to obtain them.
 
 ## Providers
 
 | Provider | Requirements |
 | --- | --- |
-| [TubeTranscript.com](https://tubetranscript.com/) | Default; no API key; experimental web integration |
-| [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Free API key; caption text with timestamps |
-| [YTTranscript.ai](https://yttranscript.ai/api-docs) | API-enabled paid plan |
-| Local URL API | Existing URL-to-text server |
-| Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg |
+| [TubeTranscript.com](https://tubetranscript.com/) | Default; no API key; timestamps; experimental |
+| [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Free API key; timestamps |
+| [YTTranscript.ai](https://yttranscript.ai/api-docs) | API-enabled paid plan; timestamps when returned |
+| Local URL API | Existing URL-to-text server; optional timestamps |
+| Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg; plain text |
 
 Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. No automatic provider fallback is enabled.
 

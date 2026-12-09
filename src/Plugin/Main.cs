@@ -122,7 +122,14 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private List<Result> VideoRows(string id)
     {
         var rows=new List<Result>();var found=history.TryGetValue(id,out var item);
-        if(found)rows.Add(Row("Copy full transcript",$"{item!.Title??id} · {item.Characters:N0} characters · {item.Source} · Cached",150,()=>Copy(id)));
+        if(found)
+        {
+            var detail=$"{item!.Title??id} · {item.Characters:N0} characters · {item.Source}";
+            rows.Add(Row(item.HasTimestamps?"Copy transcript without timestamps":"Copy full transcript",detail,150,()=>Copy(id,false)));
+            if(item.HasTimestamps)rows.Add(Row("Copy transcript with timestamps",detail,149,()=>Copy(id,true)));
+            rows.Add(Row(item.HasTimestamps?"Open transcript without timestamps":"Open transcript file","Open in the configured viewer",145,()=>Open(id,false)));
+            if(item.HasTimestamps)rows.Add(Row("Open transcript with timestamps","Open in the configured viewer",144,()=>Open(id,true)));
+        }
         if(jobs.TryGetValue(id,out var job))
         {
             rows.Add(Row("Transcription in progress",job.State,140));
@@ -132,7 +139,6 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var cfg=Volatile.Read(ref settings);
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
         else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item,error)));
-        if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row(found?"Delete cached transcript":"Clear failed attempt",found?"Remove the local result":"Remove the failed entry and any invalid local record",50,()=>Delete(id,item,error)));
         return rows;
     }
@@ -211,7 +217,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private long copySerial;
     private readonly SemaphoreSlim copyGate=new(1,1);
-    private bool Copy(string id)
+    private bool Copy(string id,bool timestamps)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         var serial=Interlocked.Increment(ref copySerial);
@@ -223,7 +229,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 await copyGate.WaitAsync(lifetime.Token);
                 entered=true;
                 if(!IsCurrent())return;
-                var text=ReadSaved(id).Text;
+                var text=ReadSaved(id).SelectText(timestamps);
                 if(!IsCurrent())return;
                 var copied=await NativeTextClipboard.RunStaAsync(()=>writeClipboard(text,IsCurrent,lifetime.Token));
                 if(copied&&IsCurrent())Notice("Transcript copied",$"{text.Length:N0} characters copied in full.",IsCurrent);
@@ -240,6 +246,19 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             }
             finally{if(entered)copyGate.Release();}
         });return false;
+    }
+    private async Task<bool> CopyFromViewer(string text,CancellationToken token)
+    {
+        var serial=Interlocked.Increment(ref copySerial);
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,lifetime.Token);
+        bool IsCurrent()=>serial==Volatile.Read(ref copySerial)&&Volatile.Read(ref disposed)==0&&!linked.IsCancellationRequested;
+        await copyGate.WaitAsync(linked.Token);
+        try
+        {
+            if(!IsCurrent())return false;
+            return await NativeTextClipboard.RunStaAsync(()=>writeClipboard(text,IsCurrent,linked.Token));
+        }
+        finally{copyGate.Release();}
     }
     private Transcript ReadSaved(string id)
     {
@@ -263,12 +282,30 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         Publish();
     }
-    private bool Open(string id)
+    private bool Open(string id,bool timestamps)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
-        _=Task.Run(()=>{
+        _=Task.Run(async()=>{
             history.TryGetValue(id,out var expected);
-            try{var path=cache!.Export(id);if(Volatile.Read(ref disposed)!=0)return;using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
+            try
+            {
+                var cfg=Volatile.Read(ref settings);
+                if(cfg.ViewerMode=="Built-in")
+                {
+                    var item=ReadSaved(id);
+                    var text=item.SelectText(timestamps);
+                    if(Volatile.Read(ref disposed)!=0)return;
+                    var dispatcher=Application.Current.Dispatcher;
+                    var dark=await dispatcher.InvokeAsync(()=>Application.Current.TryFindResource("Color02B") is System.Windows.Media.SolidColorBrush brush&&
+                        (brush.Color.R*299+brush.Color.G*587+brush.Color.B*114)<128000);
+                    if(Volatile.Read(ref disposed)==0)
+                        TranscriptWindow.ShowIndependent(item.Title??id,text,timestamps,dark,CopyFromViewer,lifetime.Token,Log);
+                    return;
+                }
+                var path=cache!.Export(id,timestamps);
+                if(Volatile.Read(ref disposed)!=0)return;
+                using var process=Process.Start(EditorLaunch.Create(cfg,path));
+            }
             catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
         });return false;
     }
