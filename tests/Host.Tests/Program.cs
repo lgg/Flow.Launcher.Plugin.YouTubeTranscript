@@ -81,7 +81,14 @@ internal static class Program
                 Check((string)panel.ViewerMode.SelectedItem=="Built-in"&&panel.EditorOptions.Visibility==Visibility.Collapsed,"built-in viewer default");
                 panel.ViewerMode.SelectedItem="Custom executable";
                 Check(panel.EditorOptions.Visibility==Visibility.Visible,"custom editor fields visible");
+                panel.ViewerMode.SelectedItem="System default";
+                panel.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(panel.SaveButton.IsEnabled));
+                Check(store.Load().ViewerMode=="System default","viewer preference persisted");
                 panel.ViewerMode.SelectedItem="Built-in";
+                panel.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(panel.SaveButton.IsEnabled));
+                Check(store.Load().ViewerMode=="Built-in","built-in preference restored");
                 Check(panel.ProviderTabs.Items.Cast<TabItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"General","TubeTranscript.com","Transcript AI","YTTranscript.ai","Local"}),"provider navigation order");
                 Check((string)panel.DefaultProvider.SelectedValue=="TubeTranscript.com","saved provider selected");
                 Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
@@ -233,21 +240,25 @@ internal static class Program
                 (await timedPlugin.QueryAsync(Q(Video.Url(otherId)),default)).Single(x=>x.Title=="Copy transcript with timestamps").Action(new ActionContext());
                 Check(await timedCopied.Task.WaitAsync(TimeSpan.FromSeconds(10))=="[0:00] "+longText,"timed action copies its exact variant");
             }
-            var savedText=copyCache.Read(otherId)!.Text;
+            var viewerId="aBcDeFgHiJk";
+            copyCache.Save(new(viewerId,"fixture","en","Original text",DateTimeOffset.UtcNow));
+            var savedBytes=File.ReadAllBytes(Path.Combine(dir,"Transcripts",Cache.FileKey(viewerId)+".json"));
             string? editedCopy=null;
-            var viewer=new TranscriptWindow("fixture","Original text",false,false,(text,_)=>{editedCopy=text;return Task.FromResult(true);});
+            var viewer=new TranscriptWindow("fixture",copyCache.Read(viewerId)!.Text,false,false,(text,_)=>{editedCopy=text;return Task.FromResult(true);});
             viewer.Show();
             try
             {
                 Check(viewer.Owner==null&&viewer.ShowInTaskbar&&viewer.IsVisible,"viewer is independent and modeless");
                 viewer.Editor.Text="temporary edit 🌍";
                 await viewer.CopyText(false,false);
-                Check(editedCopy=="temporary edit 🌍"&&copyCache.Read(otherId)?.Text==savedText,"temporary editor edits copied without modifying cache");
+                Check(editedCopy=="temporary edit 🌍"&&copyCache.Read(viewerId)?.Text=="Original text","temporary editor edits copied without modifying cache");
                 viewer.Editor.Select(0,9);
                 await viewer.CopyText(true,false);
                 Check(editedCopy=="temporary","selected text copied");
             }
             finally{viewer.Close();}
+            Check(savedBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"Transcripts",Cache.FileKey(viewerId)+".json")))&&!File.Exists(Path.Combine(dir,"Transcripts",Cache.FileKey(viewerId)+".txt")),"temporary editor never writes cached record or export");
+            copyCache.Delete(viewerId);
             using(var viewerLifetime=new CancellationTokenSource())
             {
                 var shown=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

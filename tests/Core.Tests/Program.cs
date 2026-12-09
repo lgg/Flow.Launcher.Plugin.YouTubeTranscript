@@ -194,6 +194,9 @@ var timedYtResult=await new YtTranscript(new ProviderHttp(timedYt),"test").GetAs
 Check(timedYtResult.Text=="one\ntwo"&&timedYtResult.TimestampedText=="[00:00:18.000] one\n[00:00:22.320] two","YTTranscript offset seconds");
 using var timedLocal=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"plain\",\"timestampedText\":\"[0:00] plain\"}")}));
 Check((await new LocalUrlProvider(new ProviderHttp(timedLocal),localUri,null,null).GetAsync(id,default)).TimestampedText=="[0:00] plain","optional local timed response");
+using var partialTimes=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"transcript\":[{\"text\":\"one\",\"offset\":0},{\"text\":\"two\"}]}]}")}));
+var partialResult=await new YtTranscript(new ProviderHttp(partialTimes),"test").GetAsync(id,default);
+Check(partialResult.Text=="one\ntwo"&&partialResult.TimestampedText==null,"missing timing does not expose incomplete timed transcript");
 var variantsDir=Path.Combine(Path.GetTempPath(),"yt-variants-"+Guid.NewGuid().ToString("N"));
 try
 {
