@@ -17,6 +17,7 @@ internal sealed record Settings
     public string Ffmpeg {get;init;} = "";
     public string ViewerMode {get;init;} = "Built-in";
     public string EditorPath {get;init;} = "";
+    internal static string NormalizeViewer(string? value)=>value is "System default" or "Custom executable"?value:"Built-in";
 }
 internal sealed class SettingsStore(string path)
 {
@@ -32,6 +33,7 @@ internal sealed class SettingsStore(string path)
         using var owned=stream;
         if(stream.Length>MaxSettingsBytes)throw new InvalidDataException("Settings file too large.");
         var value=JsonSerializer.Deserialize<Settings>(stream) ?? throw new InvalidDataException("Invalid settings.");
+        value=value with {ViewerMode=Settings.NormalizeViewer(value.ViewerMode),EditorPath=value.EditorPath??""};
         Validate(value);
         return value;
     }

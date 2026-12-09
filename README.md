@@ -35,10 +35,10 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 - Local cache, searchable history, refresh and deletion
 - Native background Unicode copying and separate plain/timestamped TXT exports
 - Independent built-in viewer with temporary edits; optional system or custom text editor
-- Native light and dark themes with separate provider settings tabs
+- Theme-aware settings and viewer, including dropdowns and menus
 - Multiple providers, including self-hosted speech recognition
 
-The built-in viewer is the default. Change it in **General → Open transcript** to the system TXT association or an installed editor executable. Temporary edits never modify cached text. Older captions without stored timings need retranscription to obtain them.
+The built-in viewer is the default. Change it in **General → Open transcript** to the system TXT association or an installed editor executable. If an external editor fails, the built-in viewer opens the same text. Temporary edits never modify cached text. Older captions without stored timings need retranscription to obtain them.
 
 ## Providers
 

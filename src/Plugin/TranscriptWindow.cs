@@ -29,63 +29,29 @@ internal sealed class TranscriptWindow:Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         ShowInTaskbar=true;
         dark&=!SystemParameters.HighContrast;
-        Brush BrushFrom(string hex)=>new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        var background=dark?BrushFrom("#202124"):SystemColors.WindowBrush;
-        var foreground=dark?BrushFrom("#E8EAED"):SystemColors.WindowTextBrush;
-        var surface=dark?BrushFrom("#17181A"):SystemColors.WindowBrush;
-        var border=dark?BrushFrom("#4B4D52"):SystemColors.ActiveBorderBrush;
-        Background=background;Foreground=foreground;
+        ThemeSupport.ApplyViewer(this,dark);
+        var foreground=Foreground;
         if(dark)SourceInitialized+=(_,_)=>{
             int value=1;var hwnd=new WindowInteropHelper(this).Handle;
             if(DwmSetWindowAttribute(hwnd,20,ref value,sizeof(int))!=0)DwmSetWindowAttribute(hwnd,19,ref value,sizeof(int));
         };
-        Resources[SystemColors.WindowBrushKey]=surface;
-        Resources[SystemColors.WindowTextBrushKey]=foreground;
-        Resources[SystemColors.ControlBrushKey]=dark?BrushFrom("#303238"):SystemColors.ControlBrush;
-        Resources[SystemColors.ControlTextBrushKey]=foreground;
         var grid=new Grid{Margin=new Thickness(16)};
         grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         grid.Children.Add(new TextBlock{Text=(timestamps?"With timestamps":"Without timestamps")+" · Temporary edits only. Closing this window discards edits.",TextWrapping=TextWrapping.Wrap,Foreground=foreground,Margin=new Thickness(0,0,0,12)});
         Editor=new TextBox{Text=text,AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.Wrap,
-            Background=surface,Foreground=foreground,CaretBrush=foreground,BorderBrush=border,
             FontFamily=new FontFamily("Segoe UI"),FontSize=14,Padding=new Thickness(10),
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             UndoLimit=20};
+        ThemeSupport.AttachEditorMenu(Editor);
         Grid.SetRow(Editor,1);grid.Children.Add(Editor);
         var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        Button Make(string label)=>new(){Content=label,Padding=new Thickness(12,6,12,6),Margin=new Thickness(8,0,0,0),Foreground=foreground,Background=Resources[SystemColors.ControlBrushKey] as Brush,BorderBrush=border};
+        Button Make(string label)=>new(){Content=label,Margin=new Thickness(8,0,0,0)};
         CopyButton=Make("Copy all");CopyButton.Click+=async(_,_)=>await CopyText(false,false);
         var reset=Make("Reset edits");reset.Click+=(_,_)=>{Editor.IsUndoEnabled=false;Editor.Text=original;Editor.IsUndoEnabled=true;Status.Text="Original text restored.";};
         var close=Make("Close");close.Click+=(_,_)=>Close();
-        if(dark)
-        {
-            var style=new Style(typeof(Button));
-            var template=new ControlTemplate(typeof(Button));
-            var frame=new FrameworkElementFactory(typeof(Border));
-            frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(5));
-            foreach(var pair in new[]{(Border.BackgroundProperty,"Background"),(Border.BorderBrushProperty,"BorderBrush"),(Border.BorderThicknessProperty,"BorderThickness"),(Border.PaddingProperty,"Padding")})
-                frame.SetBinding(pair.Item1,new System.Windows.Data.Binding(pair.Item2){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
-            var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
-            presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
-            frame.AppendChild(presenter);template.VisualTree=frame;
-            style.Setters.Add(new Setter(Control.TemplateProperty,template));
-            var hover=new Trigger{Property=IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Control.BackgroundProperty,BrushFrom("#42454D")));style.Triggers.Add(hover);
-            var pressed=new Trigger{Property=System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty,Value=true};pressed.Setters.Add(new Setter(Control.BackgroundProperty,BrushFrom("#525660")));style.Triggers.Add(pressed);
-            var focus=new Trigger{Property=IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderBrushProperty,foreground));style.Triggers.Add(focus);
-            var disabled=new Trigger{Property=IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(OpacityProperty,0.6));style.Triggers.Add(disabled);
-            style.Setters.Add(new Setter(Control.BackgroundProperty,BrushFrom("#303238")));
-            style.Setters.Add(new Setter(Control.BorderBrushProperty,border));
-            style.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
-            foreach(var button in new[]{CopyButton,reset,close})
-            {
-                button.ClearValue(Control.BackgroundProperty);button.ClearValue(Control.BorderBrushProperty);
-                button.Style=style;
-            }
-        }
         buttons.Children.Add(CopyButton);buttons.Children.Add(reset);buttons.Children.Add(close);
         DockPanel.SetDock(buttons,Dock.Right);footer.Children.Add(buttons);
         Status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=foreground,VerticalAlignment=VerticalAlignment.Center};
