@@ -24,6 +24,7 @@ try{
         try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
     }
     Check(cache.Read(id)?.Text==longText,"cancel preserves result");
+    Check(File.Exists(Path.Combine(dir,id+".txt")),"cancel preserves exported text");
     cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
     Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,id+".txt")),"refresh invalidates metadata and export");
     cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")) && !File.Exists(Path.Combine(dir,id+".meta.json")),"delete");
@@ -80,6 +81,36 @@ using var speech=new HttpClient(new Fixture(r=>{
 }));
 using var sample=new MemoryStream([1,2,3]);
 Check(await new SpeechEndpoint(new ProviderHttp(speech),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(sample,"audio.mp3",default)=="complete 🌍","local speech result");
+using var invalidUtf8=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new ByteArrayContent([0xff,0xfe,0xff])}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(invalidUtf8),"test").GetAsync(id,default),typeof(ProviderException));
+using var tooBig=new HttpClient(new Fixture(_=>{
+    var response=new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent([0])};
+    response.Content.Headers.ContentLength=ProviderHttp.MaxResponseBytes+1L;return response;
+}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(tooBig),"test").GetAsync(id,default),typeof(ProviderException));
+const string tubeFixture="""{"title":"","videoID":"","userID":0,"durationSeconds":0,"status":"READY","data":{"transcripts":[{"t":"Привет 🌍","s":"0.00","e":"4.80"},{"t":"你好","s":"2.40","e":"7.50"},{"t":"Привет 🌍","s":"4.80","e":"9.50"}]},"progressPercent":0,"preparePercent":0}""";
+using var tube=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri?.AbsoluteUri=="https://yt-to-text.com/api/v1/Subtitles"&&r.Method==HttpMethod.Post,"Tube request");
+    Check(r.Headers.Authorization==null&&!r.Headers.Contains("Cookie")&&!r.Headers.Contains("Origin"),"Tube no copied credentials or origin");
+    Check(r.Headers.GetValues("x-app-version").Single()=="1"&&r.Headers.GetValues("x-source").Single()=="tubetranscript","Tube routing headers");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.EnumerateObject().Count()==1&&payload.RootElement.GetProperty("video_id").GetString()==id,"Tube request body");
+    return new(HttpStatusCode.OK){Content=new StringContent(tubeFixture,Encoding.UTF8,"application/json")};
+}));
+var tubeResult=await new TubeTranscript(new ProviderHttp(tube)).GetAsync(id,default);
+Check(tubeResult.Id==id&&tubeResult.Title==null&&tubeResult.Text=="Привет 🌍 你好 Привет 🌍","Tube observed blank metadata, overlap, full Unicode and repetitions");
+foreach(var bad in new[]{
+    tubeFixture.Replace("\"videoID\":\"\"","\"videoID\":\"jNQXAC9IVRw\""),
+    tubeFixture.Replace("\"READY\"","\"PROCESSING\""),
+    tubeFixture.Replace("\"s\":\"2.40\"","\"s\":\"-1\""),
+    tubeFixture.Replace("\"e\":\"7.50\"","\"e\":\"0\""),
+    tubeFixture.Replace("\"s\":\"4.80\"","\"s\":\"1.0\""),
+    tubeFixture.Replace("\"t\":\"你好\"","\"t\":null"),
+    "{\"status\":\"READY\",\"data\":{\"transcripts\":[]}}",
+    "{\"status\":\"READY\",\"data\":null}",
+    "<html>Denied</html>"
+})await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,bad)),typeof(ProviderException));
+await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,tubeFixture,cancelledHttp.Token)),typeof(OperationCanceledException));
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

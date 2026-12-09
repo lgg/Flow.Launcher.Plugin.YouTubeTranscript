@@ -39,11 +39,13 @@ public sealed class ProviderHttp(HttpClient client)
             if (buffer.Length + n > MaxResponseBytes) throw new ProviderException("Response exceeds the 64 MiB safety limit.");
             buffer.Write(chunk, 0, n);
         }
-        var body = new UTF8Encoding(false, true).GetString(buffer.ToArray()).TrimStart('\uFEFF');
+        string body;
+        try{body=new UTF8Encoding(false,true).GetString(buffer.GetBuffer(),0,checked((int)buffer.Length)).TrimStart('\uFEFF');}
+        catch(DecoderFallbackException){throw new ProviderException("Provider returned invalid UTF-8.");}
         if (string.IsNullOrWhiteSpace(body)) throw new ProviderException("Provider returned no text.");
         return (response.StatusCode, body);
     }
-    public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli }) { Timeout = Timeout.InfiniteTimeSpan };
     public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(ch=>char.IsWhiteSpace(ch)||char.IsControl(ch)) ? key : throw new ProviderException("Configure the provider API key.");
 }
 
@@ -93,14 +95,18 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
         if (!entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
             throw new ProviderException("No transcript segments available.");
         var lines = new List<string>();
+        long length=0;
         foreach (var segment in segments.EnumerateArray())
         {
             if (segment.ValueKind != JsonValueKind.Object || !segment.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
                 throw new ProviderException("Invalid transcript segment.");
-            lines.Add(text.GetString()!);
+            var value=text.GetString()!;
+            length+=value.Length+1L;
+            if(length>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage limit.");
+            lines.Add(value);
         }
         var complete = string.Join("\n", lines);
-        if (string.IsNullOrWhiteSpace(complete)) throw new ProviderException("No transcript available.");
+        if (string.IsNullOrWhiteSpace(complete)||complete.Length>Cache.MaxCharacters) throw new ProviderException("Empty or oversized transcript.");
         return new(id, "YTTranscript.ai", ReadString(entry,"lang") ?? "auto", complete, DateTimeOffset.UtcNow, ReadString(entry,"title"));
     }
     private static string? ReadString(JsonElement item,string name) =>

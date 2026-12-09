@@ -23,9 +23,9 @@ The plugin is designed for native light and dark themes, background processing, 
 | YouTube Transcript AI | Free personal API key | Captions as Markdown |
 | YTTranscript.ai | Personal paid API key | Plain text captions |
 | Local endpoint | Existing URL-to-text service or OpenAI-compatible audio API | Speech recognition without a mandatory cloud service |
-| TubeTranscript.com | Not supported | No verified public request contract |
+| TubeTranscript.com (experimental) | No API key | Captions from observed public web endpoint |
 
-Hosted URL providers and the self-hosted URL-to-text mode do not require local tools. OpenAI-compatible audio mode requires separately installed yt-dlp and FFmpeg. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
+TubeTranscript.com is experimental: its request and response were captured in a working browser session, but direct native HTTP access is not yet independently verified. The plugin does not use browser cookies, spoof browser headers, or bypass service controls. Hosted URL providers and the self-hosted URL-to-text mode do not require local tools. OpenAI-compatible audio mode requires separately installed yt-dlp and FFmpeg. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
 
 Configure the selected provider in **Flow Launcher Settings → Plugins → YouTube Transcript**. Keys are protected for the current Windows user using DPAPI. No automatic provider fallback is enabled.
 

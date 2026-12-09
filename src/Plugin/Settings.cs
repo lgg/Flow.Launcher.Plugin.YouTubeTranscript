@@ -14,7 +14,7 @@ internal sealed record Settings
     public string LocalMode {get;init;} = "URL-to-text";
     public string LocalKey {get;init;} = "";
     public string LocalEndpoint {get;init;} = "http://127.0.0.1:8000/transcribe";
-    public string LocalModel {get;init;} = "Systran/faster-whisper-small";
+    public string LocalModel {get;init;} = "";
     public string Extractor {get;init;} = "";
     public string Ffmpeg {get;init;} = "";
 }
@@ -29,7 +29,7 @@ internal sealed class SettingsStore(string path)
         var value=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid settings.");
         if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg}.Any(x=>x==null))
             throw new InvalidDataException("Invalid null setting.");
-        if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
+        if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "TubeTranscript.com" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
             throw new InvalidDataException("Unknown provider or local mode.");
         return value;
     }
@@ -57,17 +57,21 @@ internal sealed class SettingsPanel : ScrollViewer
             panel.Children.Add(box);return box;
         }
         Label("Default provider");
-        string[] names=["Transcript AI","YTTranscript.ai","Local endpoint"];
+        string[] names=["Transcript AI","TubeTranscript.com","YTTranscript.ai","Local endpoint"];
         var providers=new ComboBox{ItemsSource=names,SelectedItem=names.Contains(cfg.Provider)?cfg.Provider:names[0]};Theme(providers);panel.Children.Add(providers);
         Label("YouTube Transcript AI: 10 free requests per day. YTTranscript.ai: paid API key required.");
         var ai=Secret("YouTube Transcript AI key",cfg.TranscriptAiKey);
         var yt=Secret("YTTranscript.ai API key",cfg.YtTranscriptKey);
-        Label("TubeTranscript.com is not available: its web request contract has not been verified.");
+        Label("TubeTranscript.com: experimental, no API key. Uses the observed public web request. May stop working if the service changes; no fallback or automatic retries.");
         Label("Local server: connect to an existing service. No AI models are installed by this plugin.");
-        string[] modes=["OpenAI audio","URL-to-text"];
+        string[] modes=["URL-to-text","OpenAI audio"];
         var localMode=new ComboBox{ItemsSource=modes,SelectedItem=modes.Contains(cfg.LocalMode)?cfg.LocalMode:modes[0]};
         Theme(localMode);panel.Children.Add(localMode);
         var endpoint=Input("Local transcription endpoint",cfg.LocalEndpoint);
+        localMode.SelectionChanged+=(_,_)=>{
+            if((string?)localMode.SelectedItem=="OpenAI audio"&&endpoint.Text=="http://127.0.0.1:8000/transcribe")endpoint.Text="http://127.0.0.1:8000/v1/audio/transcriptions";
+            else if((string?)localMode.SelectedItem=="URL-to-text"&&endpoint.Text=="http://127.0.0.1:8000/v1/audio/transcriptions")endpoint.Text="http://127.0.0.1:8000/transcribe";
+        };
         var model=Input("Local model ID (optional for URL-to-text)",cfg.LocalModel);
         var key=Secret("Local API key (optional)",cfg.LocalKey);
         var extractor=Input("yt-dlp.exe absolute path (audio modes only)",cfg.Extractor);
@@ -80,8 +84,11 @@ internal sealed class SettingsPanel : ScrollViewer
             {
                 string selected=(string)providers.SelectedItem;
                 string mode=(string)localMode.SelectedItem;
+                if(selected=="Transcript AI")_=global::YouTubeTranscript.Core.ProviderHttp.RequireKey(ai.Password.Trim());
+                if(selected=="YTTranscript.ai")_=global::YouTubeTranscript.Core.ProviderHttp.RequireKey(yt.Password.Trim());
                 if(selected=="Local endpoint")
                 {
+                    if(!string.IsNullOrWhiteSpace(key.Password))_=global::YouTubeTranscript.Core.ProviderHttp.RequireKey(key.Password.Trim());
                     if(mode=="URL-to-text")_=global::YouTubeTranscript.Core.LocalUrlProvider.ValidateEndpoint(endpoint.Text.Trim());
                     else
                     {
@@ -89,9 +96,11 @@ internal sealed class SettingsPanel : ScrollViewer
                         if(string.IsNullOrWhiteSpace(model.Text)||!Path.IsPathFullyQualified(extractor.Text)||!File.Exists(extractor.Text)||!Path.IsPathFullyQualified(ffmpeg.Text)||!File.Exists(ffmpeg.Text))throw new InvalidOperationException("Configure the local model ID and existing audio tools.");
                     }
                 }
-                var updated=new Settings{Provider=selected,TranscriptAiKey=SettingsStore.Protect(ai.Password),YtTranscriptKey=SettingsStore.Protect(yt.Password),LocalMode=mode,LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
+                var updated=new Settings{Provider=selected,TranscriptAiKey=SettingsStore.Protect(ai.Password.Trim()),YtTranscriptKey=SettingsStore.Protect(yt.Password.Trim()),LocalMode=mode,LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password.Trim()),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
                 await save(updated);status.Text="Settings saved.";
             }
+            catch(global::YouTubeTranscript.Core.ProviderException ex){status.Text=ex.Message;}
+            catch(InvalidOperationException ex){status.Text=ex.Message;}
             catch(Exception){status.Text="Could not save settings. Check the endpoint and local storage.";}
             finally{button.IsEnabled=true;}
         };
