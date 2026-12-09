@@ -105,7 +105,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var filter=(v.Query.Search??"").Trim();
         var rows=new List<Result>();
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,100));
-        if(filter.Length==0)rows.Add(Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v.Query.ActionKeyword)));
+        if(filter.Length==0)rows.Add(Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v)));
         bool Matches(string id,string? title=null)=>filter.Length==0||id.Contains(filter,StringComparison.OrdinalIgnoreCase)||(title?.Contains(filter,StringComparison.OrdinalIgnoreCase)??false);
         foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
         foreach(var item in history.Where(x=>Matches(x.Key,x.Value.Title)).OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
@@ -114,10 +114,27 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         return rows;
     }
     private Result Navigate(View view,string id,string title,string sub,int score)=>Row(title,sub,score,()=>{context.API.ChangeQuery(view.Query.ActionKeyword+" "+Video.Url(id),true);return false;});
-    private bool Paste(string keyword)
+    private bool Paste(View view)
     {
-        try{var text=Application.Current.Dispatcher.Invoke(()=>Clipboard.ContainsText()?Clipboard.GetText():"");if(Video.Parse(text) is {} id)context.API.ChangeQuery(keyword+" "+Video.Url(id),true);else Notice("Invalid clipboard","Copy a YouTube link first.");}
-        catch(Exception ex){Log(ex);Notice("Clipboard unavailable","Try again.");}return false;
+        if(Volatile.Read(ref disposed)!=0)return false;
+        _=Task.Run(async()=>{
+            bool IsCurrent()=>ReferenceEquals(view,Volatile.Read(ref current))&&!view.Token.IsCancellationRequested&&Volatile.Read(ref disposed)==0;
+            try
+            {
+                var text=await NativeTextClipboard.RunStaAsync(()=>Clipboard.GetText(TextDataFormat.UnicodeText));
+                var parsed=Video.Parse(text);
+                if(!IsCurrent())return;
+                var dispatcher=Application.Current?.Dispatcher;
+                if(dispatcher==null||dispatcher.HasShutdownStarted)return;
+                await dispatcher.InvokeAsync(()=>{
+                    if(!IsCurrent())return;
+                    if(parsed is {} id)context.API.ChangeQuery(view.Query.ActionKeyword+" "+Video.Url(id),true);
+                    else Notice("Invalid clipboard","Copy a YouTube link first.",IsCurrent);
+                });
+            }
+            catch(Exception ex){Log(ex);Notice("Clipboard unavailable","Try again.",IsCurrent);}
+        });
+        return false;
     }
     private List<Result> VideoRows(string id)
     {
@@ -286,27 +303,30 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         _=Task.Run(async()=>{
-            history.TryGetValue(id,out var expected);
             try
             {
                 var cfg=Volatile.Read(ref settings);
-                if(cfg.ViewerMode=="Built-in")
-                {
-                    var item=ReadSaved(id);
-                    var text=item.SelectText(timestamps);
-                    if(Volatile.Read(ref disposed)!=0)return;
-                    var dispatcher=Application.Current.Dispatcher;
-                    var dark=await dispatcher.InvokeAsync(()=>Application.Current.TryFindResource("Color02B") is System.Windows.Media.SolidColorBrush brush&&
-                        (brush.Color.R*299+brush.Color.G*587+brush.Color.B*114)<128000);
-                    if(Volatile.Read(ref disposed)==0)
-                        await TranscriptWindow.ShowIndependentAsync(item.Title??id,text,timestamps,dark,CopyFromViewer,lifetime.Token);
-                    return;
-                }
-                var path=cache!.Export(id,timestamps);
-                if(Volatile.Read(ref disposed)!=0)return;
-                using var process=Process.Start(EditorLaunch.Create(cfg,path));
+                var item=ReadSaved(id);
+                var text=item.SelectText(timestamps);
+                var token=lifetime.Token;
+                await EditorLaunch.OpenAsync(cfg,async()=>{
+                    var dispatcher=Application.Current?.Dispatcher;
+                    bool dark=false;
+                    if(dispatcher!=null&&!dispatcher.HasShutdownStarted)
+                        dark=await dispatcher.InvokeAsync(()=>ThemeSupport.IsDark(Application.Current.TryFindResource("Color02B") as System.Windows.Media.Brush,
+                            Application.Current.TryFindResource("Color05B") as System.Windows.Media.Brush));
+                    token.ThrowIfCancellationRequested();
+                    await TranscriptWindow.ShowIndependentAsync(item.Title??id,text,timestamps,dark,CopyFromViewer,token);
+                },()=>{
+                    var path=cache!.Export(id,timestamps);
+                    token.ThrowIfCancellationRequested();
+                    using var process=Process.Start(EditorLaunch.Create(cfg,path));
+                },ex=>{
+                    Log(ex);Notice("Using built-in viewer","The selected external editor could not open the transcript.");
+                },token);
             }
-            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
+            catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)

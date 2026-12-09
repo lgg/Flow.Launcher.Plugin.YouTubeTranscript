@@ -3,6 +3,8 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
  <ScrollViewer.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="ThemeControls.xaml"/></ResourceDictionary.MergedDictionaries>
   <Style TargetType="TextBlock">
    <Setter Property="Foreground" Value="{DynamicResource Color05B}"/>
    <Setter Property="TextWrapping" Value="Wrap"/>
@@ -15,26 +17,6 @@
   </Style>
   <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
    <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,16,0,6"/>
-  </Style>
-  <Style TargetType="Button">
-   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/><Setter Property="Background" Value="{DynamicResource Color02B}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="MinHeight" Value="34"/>
-   <Setter Property="Padding" Value="14,6"/><Setter Property="HorizontalAlignment" Value="Left"/>
-  </Style>
-  <Style TargetType="ComboBox">
-   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/><Setter Property="Background" Value="{DynamicResource Color02B}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="MinHeight" Value="34"/>
-   <Setter Property="Padding" Value="8,4"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
-  </Style>
-  <Style TargetType="TextBox">
-   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/><Setter Property="Background" Value="{DynamicResource Color02B}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="CaretBrush" Value="{DynamicResource Color05B}"/>
-   <Setter Property="Padding" Value="8,5"/><Setter Property="MinHeight" Value="34"/>
-  </Style>
-  <Style TargetType="PasswordBox">
-   <Setter Property="Foreground" Value="{DynamicResource Color05B}"/><Setter Property="Background" Value="{DynamicResource Color02B}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="CaretBrush" Value="{DynamicResource Color05B}"/>
-   <Setter Property="Padding" Value="8,5"/><Setter Property="MinHeight" Value="34"/>
   </Style>
   <Style x:Key="Card" TargetType="Border">
    <Setter Property="BorderBrush" Value="{DynamicResource Color14B}"/><Setter Property="BorderThickness" Value="1"/>
@@ -67,6 +49,7 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  </ResourceDictionary>
  </ScrollViewer.Resources>
  <StackPanel Margin="24,20" MaxWidth="900">
   <TextBlock Text="Transcription settings" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,6"/>
@@ -83,7 +66,7 @@
      </Border>
      <Border Style="{StaticResource Card}"><StackPanel>
       <TextBlock Text="Open transcript" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Choose how to open saved text. The built-in window is independent of the launcher; edits are temporary and never change the cached transcript." Style="{StaticResource Description}"/>
+      <TextBlock Text="Choose how to open saved text. The built-in window is independent of the launcher; edits are temporary and never change the cached transcript. If an external editor cannot open, the built-in window is used." Style="{StaticResource Description}"/>
       <ComboBox x:Name="ViewerMode" AutomationProperties.Name="Transcript viewer" SelectionChanged="ViewerModeChanged"/>
       <StackPanel x:Name="EditorOptions" Margin="0,10,0,0">
        <TextBlock Text="Editor executable" Style="{StaticResource FieldLabel}"/>
@@ -102,7 +85,7 @@
      </DockPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="3" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
-      <StackPanel><TextBlock Text="YTTranscript.ai" FontWeight="SemiBold"/><TextBlock Text="Paid API plan · Captions with and without timestamps" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel><TextBlock Text="YTTranscript.ai" FontWeight="SemiBold"/><TextBlock Text="Paid API plan · Timestamps when returned" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
      </DockPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="4" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>

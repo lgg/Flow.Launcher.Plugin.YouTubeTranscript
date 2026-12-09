@@ -29,10 +29,12 @@ internal partial class SettingsPanel : ScrollViewer
         this.save = save;
         saved = cfg;
         InitializeComponent();
+        foreach(var field in new Control[]{EditorPath,Endpoint,Model,Extractor,Ffmpeg})ThemeSupport.AttachEditorMenu(this,field);
+        foreach(var field in new[]{AiKey,YtKey,LocalKey})ThemeSupport.AttachEditorMenu(this,field,true);
         DefaultProvider.ItemsSource = Options;
         DefaultProvider.SelectedValue = cfg.Provider;
         ViewerMode.ItemsSource = new[] { "Built-in", "System default", "Custom executable" };
-        ViewerMode.SelectedItem = cfg.ViewerMode;
+        ViewerMode.SelectedItem = Settings.NormalizeViewer(cfg.ViewerMode);
         EditorPath.Text = cfg.EditorPath;
         LocalMode.ItemsSource = new[] { "URL-to-text", "OpenAI audio" };
         LocalMode.SelectedItem = cfg.LocalMode;
@@ -90,7 +92,11 @@ internal partial class SettingsPanel : ScrollViewer
     {
         if(!initializing)UpdateViewerMode();
     }
-    private void UpdateViewerMode()=>EditorOptions.Visibility=(string?)ViewerMode.SelectedItem=="Custom executable"?Visibility.Visible:Visibility.Collapsed;
+    private void UpdateViewerMode()
+    {
+        EditorOptions.Visibility=(string?)ViewerMode.SelectedItem=="Custom executable"?Visibility.Visible:Visibility.Collapsed;
+        if(!initializing&&!Equals(ViewerMode.SelectedItem,saved.ViewerMode))StatusText.Text="Save settings to apply your viewer selection.";
+    }
     private void BrowseEditor(object sender,RoutedEventArgs e)
     {
         var dialog=new OpenFileDialog{Filter="Executable files (*.exe)|*.exe",CheckFileExists=true,Multiselect=false};
