@@ -188,6 +188,6 @@ public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model
         using var doc = ProviderJson.Parse(body);
         var root=doc.RootElement;
         var text=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
-        return !string.IsNullOrWhiteSpace(text) ? text : throw new ProviderException("No speech detected.");
+        return text ?? throw new ProviderException("Speech API response has no text field.");
     }
 }

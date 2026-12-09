@@ -173,18 +173,23 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         try{return cache!.Read(id)??throw new FileNotFoundException("Saved transcript missing.");}
         catch(Exception ex) when(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)
         {
-            if(expected!=null&&((ICollection<KeyValuePair<string,TranscriptSummary>>)history).Remove(new(id,expected)))
-                errors[id]="Saved entry missing or invalid. Get the transcript again.";
-            Publish();
+            MarkInvalid(id,expected);
             throw;
         }
+    }
+    private void MarkInvalid(string id,TranscriptSummary? expected)
+    {
+        if(expected!=null&&((ICollection<KeyValuePair<string,TranscriptSummary>>)history).Remove(new(id,expected)))
+            errors[id]="Saved entry missing or invalid. Get the transcript again.";
+        Publish();
     }
     private bool Open(string id)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         _=Task.Run(()=>{
+            history.TryGetValue(id,out var expected);
             try{var path=cache!.Export(id);if(Volatile.Read(ref disposed)!=0)return;using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
-            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)try{_ = ReadSaved(id);}catch(Exception){}Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
+            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,string? expectedError)

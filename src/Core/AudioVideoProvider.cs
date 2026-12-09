@@ -52,10 +52,12 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
                 if(new FileInfo(chunks[i]).Length>24_000_000)throw new ProviderException("Audio chunk exceeds upload limit.");
                 await using var audio=File.OpenRead(chunks[i]);
                 var part=await speech.TranscribeAsync(audio,Path.GetFileName(chunks[i]),ct);
+                if(string.IsNullOrWhiteSpace(part))continue;
                 characters+=part.Length+(text.Count>0?2L:0L);
                 if(characters>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage safety limit.");
                 text.Add(part);
             }
+            if(text.Count==0)throw new ProviderException("No speech detected.");
             return new(id,source,"auto",string.Join("\n\n",text),DateTimeOffset.UtcNow);
         }
         finally{try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

@@ -8,45 +8,87 @@ public sealed class Cache(string root)
     private readonly object diskGate = new();
     public const int MaxCharacters = 64 * 1024 * 1024;
     private const long MaxCacheBytes = 6L * MaxCharacters + 1024 * 1024;
-    private string FileFor(string id)
+
+    // Hex encoding distinguishes case-sensitive video IDs on Windows filesystems.
+    public static string FileKey(string id)
     {
         if (!Video.ValidId(id)) throw new ArgumentException("Invalid video ID");
-        return Path.Combine(root, id + ".json");
+        return Convert.ToHexString(Encoding.ASCII.GetBytes(id)).ToLowerInvariant();
     }
+    private string FileFor(string id)=>Path.Combine(root,FileKey(id)+".json");
+    private string LegacyFor(string id)=>Path.Combine(root,id+".json");
     private sealed record IndexEntry(TranscriptSummary Summary,long Length,long LastWriteTicks);
     private string IndexPath(string id) => Path.ChangeExtension(FileFor(id),".meta.json");
     public static TranscriptSummary Describe(Transcript t) => new(t.Id,t.Source,t.Language,t.Text.Length,t.Created,t.Title);
-    public Transcript? Read(string id)
+    private static Transcript? ReadRecord(string path)
     {
-        var path = FileFor(id);
         FileStream stream;
         try{stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);}
         catch(FileNotFoundException){return null;}
         catch(DirectoryNotFoundException){return null;}
         using var owned=stream;
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
-        var value = JsonSerializer.Deserialize<Transcript>(stream);
-        return value != null && value.Id == id && !string.IsNullOrWhiteSpace(value.Source) && !string.IsNullOrWhiteSpace(value.Language) && !string.IsNullOrWhiteSpace(value.Text) && value.Text.Length<=MaxCharacters
-            ? value : throw new InvalidDataException("Invalid cached transcript.");
+        var value=JsonSerializer.Deserialize<Transcript>(stream);
+        return value!=null&&Video.ValidId(value.Id)&&!string.IsNullOrWhiteSpace(value.Source)&&!string.IsNullOrWhiteSpace(value.Language)
+            &&!string.IsNullOrWhiteSpace(value.Text)&&value.Text.Length<=MaxCharacters
+            ?value:throw new InvalidDataException("Invalid cached transcript.");
+    }
+    public Transcript? Read(string id)
+    {
+        var path=FileFor(id);
+        var value=ReadRecord(path);
+        if(value!=null)
+            return value.Id==id?value:throw new InvalidDataException("Mismatched cached transcript.");
+        lock(diskGate)
+        {
+            value=ReadRecord(path);
+            if(value!=null)return value.Id==id?value:throw new InvalidDataException("Mismatched cached transcript.");
+            var legacy=LegacyFor(id);
+            value=ReadRecord(legacy);
+            if(value==null||value.Id!=id)return null;
+            TryMigrate(legacy,value.Id);
+            return value;
+        }
+    }
+    private static void DeleteDerived(string path)
+    {
+        File.Delete(Path.ChangeExtension(path,".meta.json"));
+        File.Delete(Path.ChangeExtension(path,".txt"));
+    }
+    private void TryMigrate(string legacy,string id)
+    {
+        var target=FileFor(id);
+        try
+        {
+            DeleteDerived(legacy);
+            if(File.Exists(target))File.Delete(legacy);
+            else File.Move(legacy,target);
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+        {
+            // The original record remains readable if a legacy file is locked.
+        }
     }
     public TranscriptSummary? ReadSummary(string id)
     {
         lock(diskGate)
         {
             var path=FileFor(id);
-            if(!File.Exists(path))return null;
-            var stat=new FileInfo(path);
-            try
+            if(File.Exists(path))
             {
-                var idx=IndexPath(id);
-                if(File.Exists(idx)&&new FileInfo(idx).Length<=65536)
+                var stat=new FileInfo(path);
+                try
                 {
-                    var value=JsonSerializer.Deserialize<IndexEntry>(File.ReadAllText(idx));
-                    if(value?.Summary is {} summary && summary.Id==id && !string.IsNullOrWhiteSpace(summary.Source) && !string.IsNullOrWhiteSpace(summary.Language) && summary.Characters>0 && summary.Characters<=MaxCharacters
-                       && value.Length==stat.Length && value.LastWriteTicks==stat.LastWriteTimeUtc.Ticks)return summary;
+                    var idx=IndexPath(id);
+                    if(File.Exists(idx)&&new FileInfo(idx).Length<=65536)
+                    {
+                        var value=JsonSerializer.Deserialize<IndexEntry>(File.ReadAllText(idx));
+                        if(value?.Summary is {} summary && summary.Id==id && !string.IsNullOrWhiteSpace(summary.Source) && !string.IsNullOrWhiteSpace(summary.Language) && summary.Characters>0 && summary.Characters<=MaxCharacters
+                           && value.Length==stat.Length && value.LastWriteTicks==stat.LastWriteTimeUtc.Ticks)return summary;
+                    }
                 }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){}
             }
-            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){}
             var item=Read(id);
             if(item==null)return null;
             var result=Describe(item);
@@ -59,9 +101,25 @@ public sealed class Cache(string root)
         try
         {
             var stat=new FileInfo(FileFor(summary.Id));
+            if(!stat.Exists)return;
             Atomic(IndexPath(summary.Id),stream=>JsonSerializer.Serialize(stream,new IndexEntry(summary,stat.Length,stat.LastWriteTimeUtc.Ticks)),default);
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+    }
+    private void RemoveMatchingLegacy(string id)
+    {
+        var path=LegacyFor(id);
+        Transcript? value;
+        try{value=ReadRecord(path);}
+        catch(Exception ex) when(ex is InvalidDataException or JsonException)
+        {
+            // A corrupt legacy file can be removed only by its actual filename.
+            var exact=Directory.Exists(root)&&Directory.EnumerateFiles(root,"*.json").Any(x=>string.Equals(Path.GetFileName(x),id+".json",StringComparison.Ordinal));
+            if(!exact)return;
+            DeleteDerived(path);File.Delete(path);return;
+        }
+        if(value?.Id!=id)return;
+        DeleteDerived(path);File.Delete(path);
     }
     public void Save(Transcript item, CancellationToken token = default)
     {
@@ -73,11 +131,10 @@ public sealed class Cache(string root)
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
             // Stage the new record before invalidating derived files.
-            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token,()=>{
-                File.Delete(IndexPath(item.Id));
-                File.Delete(Path.ChangeExtension(path,".txt"));
-            });
+            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token,()=>DeleteDerived(path));
             TryIndex(Describe(item));
+            // An inaccessible legacy entry cannot invalidate a committed new record.
+            try{RemoveMatchingLegacy(item.Id);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
         }
     }
     private static void Atomic(string path,Action<FileStream> write,CancellationToken token,Action? beforeCommit=null)
@@ -107,12 +164,40 @@ public sealed class Cache(string root)
         lock(diskGate)
         {
             var path=FileFor(id);
-            File.Delete(Path.ChangeExtension(path,".txt"));
-            File.Delete(IndexPath(id));
+            RemoveMatchingLegacy(id);
+            DeleteDerived(path);
             File.Delete(path);
         }
     }
-    public IEnumerable<string> Ids() => Directory.Exists(root)
-        ? Directory.EnumerateFiles(root, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(Video.ValidId)
-        : Enumerable.Empty<string>();
+    public IEnumerable<string> Ids()
+    {
+        lock(diskGate)
+        {
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            if(!Directory.Exists(root))return ids;
+            foreach(var file in Directory.EnumerateFiles(root,"*.json").ToArray())
+            {
+                var name=Path.GetFileNameWithoutExtension(file);
+                if(Video.ValidId(name))
+                {
+                    try
+                    {
+                        var legacy=ReadRecord(file);
+                        if(legacy!=null){ids.Add(legacy.Id);TryMigrate(file,legacy.Id);}
+                    }
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){ids.Add(name);}
+                }
+                else if(name.Length==22)
+                {
+                    try
+                    {
+                        var id=Encoding.ASCII.GetString(Convert.FromHexString(name));
+                        if(Video.ValidId(id)&&FileKey(id)==name)ids.Add(id);
+                    }
+                    catch(FormatException){}
+                }
+            }
+            return ids;
+        }
+    }
 }
