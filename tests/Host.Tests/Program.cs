@@ -104,6 +104,15 @@ internal static class Program
                 Check((await restarted.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"),"restart restores cache");
                 Check(provider.Calls==2,"cache does not fetch again");
             }
+            File.WriteAllText(Path.Combine(dir,"Settings.json"),"{broken");
+            using(var recovered=new Main(()=>provider))
+            {
+                await recovered.InitAsync(ctx);
+                var rows=await recovered.QueryAsync(Q(Video.Url(id)),default);
+                Check(rows.Any(x=>x.Title=="Copy full transcript"),"corrupt settings preserve offline history");
+                Check(rows.Any(x=>x.Title=="Provider settings unavailable")&&!rows.Any(x=>x.Title=="Retranscribe video"),"corrupt settings block network requests");
+                Check(provider.Calls==2,"offline recovery does not fetch");
+            }
         }
         finally{Directory.Delete(dir,true);}
     }

@@ -26,6 +26,15 @@ try{
     }
     Check(cache.Read(id)?.Text==longText,"cancel preserves result");
     Check(File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")),"cancel preserves exported text");
+    if(OperatingSystem.IsWindows())
+    {
+        using(var locked=new FileStream(cache.Export(id),FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            cache.Save(new(id,"test","ru","updated with locked export",DateTimeOffset.UtcNow));
+            Check(cache.Read(id)?.Text=="updated with locked export","locked TXT does not block authoritative refresh");
+        }
+        Check(File.ReadAllText(cache.Export(id))=="updated with locked export","export regenerated after unlock");
+    }
     cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
     Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")),"refresh invalidates metadata and export");
     cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")) && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".meta.json")),"delete");
