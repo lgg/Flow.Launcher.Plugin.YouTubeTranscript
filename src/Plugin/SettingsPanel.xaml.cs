@@ -104,6 +104,14 @@ internal partial class SettingsPanel : ScrollViewer
         AudioTools.Visibility = audio ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void ClearLocalKey(object sender, RoutedEventArgs e)
+    {
+        LocalKey.Password = "";
+        localUnreadable = false;
+        LocalKeyWarning.Visibility = Visibility.Collapsed;
+        StatusText.Text = "Save settings to remove the local API key.";
+    }
+
     private void BrowseTool(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "Executable files (*.exe)|*.exe", CheckFileExists = true, Multiselect = false };

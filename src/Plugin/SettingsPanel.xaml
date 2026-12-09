@@ -150,7 +150,10 @@
      <TextBlock x:Name="ModelLabel" Style="{StaticResource FieldLabel}"/>
      <TextBox x:Name="Model" AutomationProperties.Name="Model ID"/>
      <TextBlock Text="API key (optional)" Style="{StaticResource FieldLabel}"/>
-     <PasswordBox x:Name="LocalKey" AutomationProperties.Name="Local API key"/>
+     <DockPanel>
+      <Button x:Name="ClearLocalKeyButton" DockPanel.Dock="Right" Content="Clear key" Click="ClearLocalKey" Margin="8,0,0,0"/>
+      <PasswordBox x:Name="LocalKey" AutomationProperties.Name="Local API key"/>
+     </DockPanel>
      <TextBlock x:Name="LocalKeyWarning" Foreground="{DynamicResource Color04B}" Visibility="Collapsed" Margin="0,6,0,0"/>
      <StackPanel x:Name="AudioTools">
       <TextBlock Text="Audio tools" FontSize="16" FontWeight="SemiBold" Margin="0,20,0,4"/>

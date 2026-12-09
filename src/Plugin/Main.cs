@@ -35,6 +35,16 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         public CancellationTokenSource Cancellation {get;}=cancellation;
         public volatile string State="Queued";
+        public Task CancellationWork {get;private set;}=Task.CompletedTask;
+        public bool CancellationRequested {get;private set;}
+        public bool Finishing {get;set;}
+        public void RequestCancellation()
+        {
+            if(CancellationRequested||Finishing)return;
+            CancellationRequested=true;
+            State="Cancelling";
+            CancellationWork=Cancellation.CancelAsync();
+        }
     }
     public event ResultUpdatedEventHandler? ResultsUpdated;
     public async Task InitAsync(PluginInitContext ctx)
@@ -110,7 +120,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(jobs.TryGetValue(id,out var job))
         {
             rows.Add(Row("Transcription in progress",job.State,140));
-            rows.Add(Row("Cancel transcription","Keep the previous saved result",100,()=>{lock(gate){if(jobs.TryGetValue(id,out var active)&&ReferenceEquals(active,job))active.Cancellation.Cancel();}return false;}));return rows;
+            rows.Add(Row("Cancel transcription","Keep the previous saved result",100,()=>CancelJob(id,job)));return rows;
         }
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error,125));
         var cfg=Volatile.Read(ref settings);
@@ -119,6 +129,15 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id,item,error)));
         return rows;
+    }
+    private bool CancelJob(string id,Job expected)
+    {
+        lock(gate)
+        {
+            if(jobs.TryGetValue(id,out var active)&&ReferenceEquals(active,expected))active.RequestCancellation();
+        }
+        Publish();
+        return false;
     }
     private IVideoProvider Provider(Settings cfg,Action<string> progress)
     {
@@ -146,7 +165,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             if(disposed!=0||cache==null||startupError!=null||settingsError!=null||jobs.ContainsKey(id)||pendingDeletes.Contains(id)||!ReferenceEquals(cfg,Volatile.Read(ref settings)))return false;
             if(!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
-            var job=new Job(CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token));jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
+            var job=new Job(new CancellationTokenSource());jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
         }
         Publish();return false;
     }
@@ -155,11 +174,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var token=job.Cancellation.Token;bool entered=false;bool ready=false;
         try
         {
-            await queue.WaitAsync(token);entered=true;job.Cancellation.CancelAfter(cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):TimeSpan.FromMinutes(2));
+            await queue.WaitAsync(token);entered=true;token.ThrowIfCancellationRequested();job.Cancellation.CancelAfter(cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):TimeSpan.FromMinutes(2));
             job.State="Requesting "+cfg.Provider;Publish();
             var transcript=await Provider(cfg,s=>{job.State=s;Publish();}).GetAsync(id,token);
             token.ThrowIfCancellationRequested();
             if(transcript.Id!=id)throw new ProviderException("Provider returned a different video.");
+            if(transcript.Text.Contains('\0'))throw new ProviderException("Provider returned text containing null characters. Cannot copy it without truncation.");
             cache!.Save(transcript,token);
             lock(gate){history[id]=Cache.Describe(transcript);errors.TryRemove(id,out _);}
             ready=true;
@@ -168,8 +188,18 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         catch(Exception ex){errors[id]=ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.";Log(ex);}
         finally
         {
-            lock(gate){jobs.TryRemove(id,out _);job.Cancellation.Dispose();}
-            if(entered)queue.Release();Publish();if(ready)Notice("Transcript ready","Open yt to copy the saved result.");
+            Task cancellationWork;
+            lock(gate){job.Finishing=true;cancellationWork=job.CancellationWork;}
+            try{await cancellationWork;}
+            catch(Exception ex){Log(ex);}
+            finally
+            {
+                lock(gate){jobs.TryRemove(id,out _);}
+                job.Cancellation.Dispose();
+                if(entered)queue.Release();
+                Publish();
+                if(ready)Notice("Transcript ready","Open yt to copy the saved result.");
+            }
         }
     }
     private long copySerial;
@@ -261,5 +291,15 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         catch(Exception ex){Log(ex);}
     }
     private void Log(Exception ex){try{context.API.LogWarn(nameof(Main),ex.GetType().Name);}catch(Exception){Trace.TraceWarning(ex.GetType().Name);}}
-    public void Dispose(){lock(gate){if(Interlocked.Exchange(ref disposed,1)!=0)return;Volatile.Write(ref current,null);lifetime.Cancel();client.Dispose();}}
+    public void Dispose()
+    {
+        lock(gate)
+        {
+            if(Interlocked.Exchange(ref disposed,1)!=0)return;
+            Volatile.Write(ref current,null);
+            foreach(var job in jobs.Values)job.RequestCancellation();
+        }
+        lifetime.Cancel();
+        client.Dispose();
+    }
 }

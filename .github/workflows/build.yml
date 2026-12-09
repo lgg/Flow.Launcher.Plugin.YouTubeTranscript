@@ -72,6 +72,9 @@ jobs:
   release:
     if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
     needs: build
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,9 +92,29 @@ jobs:
           sha256sum -c Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
           version=$(python -c 'import json; print(json.load(open("../src/Plugin/plugin.json"))["Version"])')
           tag="v$version"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; use a new version."
-            exit 0
+          refs=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          tag_commit=$(printf '%s\n' "$refs" | awk 'NF {commit=$1} END {print commit}')
+          if [[ -n "$tag_commit" && "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "Version tag points to another commit." >&2
+            exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+          if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish,assets 2>/dev/null); then
+            if [[ $(jq -r '.isDraft' <<< "$release") == true ]]; then
+              if [[ -z "$tag_commit" && $(jq -r '.targetCommitish' <<< "$release") != "$GITHUB_SHA" ]]; then
+                echo "Draft targets a different commit." >&2
+                exit 1
+              fi
+              gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+            else
+              if [[ "$tag_commit" != "$GITHUB_SHA" ]] || ! jq -e '(.isPrerelease == false) and ([.assets[].name] | index("Flow.Launcher.Plugin.YouTubeTranscript.zip") != null and index("Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256") != null)' <<< "$release" >/dev/null; then
+                echo "Existing published release is inconsistent; investigate without overwriting assets." >&2
+                exit 1
+              fi
+              echo "Release already published for this commit."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+          fi
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | jq -e '(.isDraft == false) and (.isPrerelease == false) and ([.assets[].name] | index("Flow.Launcher.Plugin.YouTubeTranscript.zip") != null and index("Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256") != null)'
