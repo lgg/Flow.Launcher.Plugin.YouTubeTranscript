@@ -198,6 +198,10 @@ internal static class Program
                 await Task.Delay(100);
                 Check(failing.Calls==2&&new Cache(Path.Combine(dir,"Transcripts")).Read(id)?.Text=="Привет 🌍","identical failure messages do not revive stale refresh or delete");
             }
+            var invalidSettingsPath=Path.Combine(dir,"settings-directory");
+            Directory.CreateDirectory(invalidSettingsPath);
+            try{_ = new SettingsStore(invalidSettingsPath).Load();throw new Exception("directory treated as missing settings");}
+            catch(UnauthorizedAccessException){}
             using(var locked=new FileStream(Path.Combine(dir,"Settings.json"),FileMode.Open,FileAccess.Read,FileShare.None))
             {
                 try{_ = store.Load();throw new Exception("inaccessible settings replaced with defaults");}catch(IOException){}
