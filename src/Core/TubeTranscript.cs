@@ -17,7 +17,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
         // No browser identity, cookies, credentials, or anti-bot tokens are copied.
         request.Headers.Add("x-app-version","1");
         request.Headers.Add("x-source","tubetranscript");
-        request.Headers.UserAgent.ParseAdd("FlowLauncher-YouTubeTranscript/0.1.1");
+        request.Headers.UserAgent.ParseAdd("FlowLauncher-YouTubeTranscript/"+(typeof(TubeTranscript).Assembly.GetName().Version?.ToString(3)??"0.0.0"));
         request.Content=new StringContent(JsonSerializer.Serialize(new{video_id=id}),Encoding.UTF8,"application/json");
         var (status,body)=await http.Send(request,ct);
         if(status!=HttpStatusCode.OK)throw new ProviderException("TubeTranscript did not return a completed response.");
@@ -55,7 +55,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
                 previousStart=start;
                 var text=content.GetString()!.Trim();
                 if(text.Length==0)continue;
-                if((long)output.Length+text.Length+1>Cache.MaxCharacters)
+                if((long)output.Length+text.Length+(output.Length>0?1:0)>Cache.MaxCharacters)
                     throw new ProviderException("TubeTranscript response exceeds the storage limit.");
                 if(output.Length>0)output.Append(' ');
                 output.Append(text);

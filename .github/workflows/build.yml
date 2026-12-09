@@ -9,6 +9,9 @@ on:
       - 'v*'
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -41,9 +44,13 @@ jobs:
         shell: pwsh
         run: |
           $manifest = Get-Content package/plugin.json -Raw | ConvertFrom-Json
-          $project = [xml](Get-Content src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -Raw)
+          $project = [xml](Get-Content Directory.Build.props -Raw)
           if ($manifest.Version -ne $project.Project.PropertyGroup.Version) { throw 'Project and manifest versions differ' }
-          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+          foreach ($dll in @($manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll')) {
+            $actual = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path (Join-Path package $dll)).Path).Version.ToString(3)
+            if ($actual -ne $manifest.Version) { throw "$dll version $actual does not match manifest" }
+          }
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll', $manifest.IcoPath)) {
             if (!(Test-Path (Join-Path package $file) -PathType Leaf)) { throw "Missing $file" }
           }
           if (Test-Path package/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be packaged' }
@@ -52,7 +59,7 @@ jobs:
           Compress-Archive -Path package/* -DestinationPath $zip
           $check = Join-Path $env:RUNNER_TEMP 'flow-yt-package-check'
           Expand-Archive $zip $check -Force
-          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath)) {
+          foreach ($file in @('plugin.json', $manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll', $manifest.IcoPath)) {
             if (!(Test-Path (Join-Path $check $file) -PathType Leaf)) { throw "Invalid archive: $file" }
           }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -86,5 +93,5 @@ jobs:
             echo "Release already exists; use a new version."
             exit 0
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft --prerelease Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest

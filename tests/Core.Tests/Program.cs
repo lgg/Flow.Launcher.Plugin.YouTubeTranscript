@@ -3,6 +3,7 @@ using System.Text;
 using YouTubeTranscript.Core;
 const string id="dQw4w9WgXcQ";
 void Check(bool value,string label){if(!value)throw new Exception(label);}
+Check(Video.Parse(null)==null && Video.Parse("  ")==null,"empty video input");
 Check(Video.Parse("https://youtu.be/"+id+"?t=10")==id,"short");
 Check(Video.Parse("https://www.youtube.com/shorts/"+id)==id,"shorts");
 Check(Video.Parse("https://youtube.com.evil.example/watch?v="+id)==null,"spoofed host");
@@ -14,7 +15,7 @@ try{
     cache.Save(new(id,"test","ru",longText,DateTimeOffset.UtcNow));
     Check(cache.Read(id)?.Text==longText,"full Unicode roundtrip");
     Check(cache.ReadSummary(id)?.Characters==longText.Length,"metadata index");
-    File.WriteAllText(Path.Combine(dir,id+".meta.json"),"broken");
+    File.WriteAllText(Path.Combine(dir,Cache.FileKey(id)+".meta.json"),"broken");
     Check(cache.ReadSummary(id)?.Characters==longText.Length,"corrupt index rebuilt");
     Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
@@ -24,10 +25,22 @@ try{
         try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
     }
     Check(cache.Read(id)?.Text==longText,"cancel preserves result");
-    Check(File.Exists(Path.Combine(dir,id+".txt")),"cancel preserves exported text");
+    Check(File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")),"cancel preserves exported text");
     cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
-    Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,id+".txt")),"refresh invalidates metadata and export");
-    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")) && !File.Exists(Path.Combine(dir,id+".meta.json")),"delete");
+    Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")),"refresh invalidates metadata and export");
+    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".txt")) && !File.Exists(Path.Combine(dir,Cache.FileKey(id)+".meta.json")),"delete");
+    var caseId="DQw4w9WgXcQ";
+    File.WriteAllText(Path.Combine(dir,id+".json"),System.Text.Json.JsonSerializer.Serialize(new Transcript(id,"test","en","legacy",DateTimeOffset.UtcNow)));
+    Check(cache.Ids().Contains(id)&&cache.Read(id)?.Text=="legacy","legacy migrated");
+    Check(File.Exists(Path.Combine(dir,Cache.FileKey(id)+".json"))&&!File.Exists(Path.Combine(dir,id+".json")),"migration moved original");
+    cache.Save(new(caseId,"test","en","different video",DateTimeOffset.UtcNow));
+    Check(cache.Read(id)?.Text=="legacy"&&cache.Read(caseId)?.Text=="different video","case-sensitive cache identities");
+    Check(cache.Ids().Order().SequenceEqual(new[]{id,caseId}.Order()),"both IDs enumerated");
+    cache.Delete(caseId);Check(cache.Read(id)?.Text=="legacy","case-sensitive deletion");
+    cache.Delete(id);Check(!cache.Ids().Any(),"all migrated entries removed");
+    File.WriteAllText(Path.Combine(dir,id+".json"),"{}");
+    Check(cache.Ids().Contains(id),"corrupt legacy file does not prevent startup");
+    cache.Delete(id);Check(!cache.Ids().Any(),"corrupt legacy record can be removed");
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");
@@ -92,6 +105,7 @@ const string tubeFixture="""{"title":"","videoID":"","userID":0,"durationSeconds
 using var tube=new HttpClient(new Fixture(r=>{
     Check(r.RequestUri?.AbsoluteUri=="https://yt-to-text.com/api/v1/Subtitles"&&r.Method==HttpMethod.Post,"Tube request");
     Check(r.Headers.Authorization==null&&!r.Headers.Contains("Cookie")&&!r.Headers.Contains("Origin"),"Tube no copied credentials or origin");
+    Check(r.Headers.UserAgent.ToString()=="FlowLauncher-YouTubeTranscript/"+typeof(TubeTranscript).Assembly.GetName().Version!.ToString(3),"Tube client version follows assembly");
     Check(r.Headers.GetValues("x-app-version").Single()=="1"&&r.Headers.GetValues("x-source").Single()=="tubetranscript","Tube routing headers");
     using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
     Check(payload.RootElement.EnumerateObject().Count()==1&&payload.RootElement.GetProperty("video_id").GetString()==id,"Tube request body");
@@ -111,6 +125,14 @@ foreach(var bad in new[]{
     "<html>Denied</html>"
 })await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,bad)),typeof(ProviderException));
 await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,tubeFixture,cancelledHttp.Token)),typeof(OperationCanceledException));
+using var brokenJson=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{invalid")}));
+await Reject(()=>new YtTranscript(new ProviderHttp(brokenJson),"test").GetAsync(id,default),typeof(ProviderException));
+await Reject(()=>new LocalUrlProvider(new ProviderHttp(brokenJson),localUri,null,null).GetAsync(id,default),typeof(ProviderException));
+using var blankLanguage=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"valid\",\"language\":\" \"}")}));
+Check((await new LocalUrlProvider(new ProviderHttp(blankLanguage),localUri,null,null).GetAsync(id,default)).Language=="auto","blank language normalized");
+using var silence=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"text\":\"\"}")}));
+using var silentAudio=new MemoryStream([1]);
+Check(await new SpeechEndpoint(new ProviderHttp(silence),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(silentAudio,"silence.mp3",default)=="","silent audio segment accepted");
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

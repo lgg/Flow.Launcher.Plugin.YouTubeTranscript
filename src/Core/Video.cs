@@ -3,8 +3,9 @@ namespace YouTubeTranscript.Core;
 public static class Video
 {
     public static bool ValidId(string? value) => value != null && Regex.IsMatch(value, @"\A[A-Za-z0-9_-]{11}\z", RegexOptions.CultureInvariant);
-    public static string? Parse(string input)
+    public static string? Parse(string? input)
     {
+        if(string.IsNullOrWhiteSpace(input))return null;
         input = input.Trim();
         if (ValidId(input)) return input;
         if (input.Length > 4096 || !Uri.TryCreate(input, UriKind.Absolute, out var u) || u.Scheme != "https" || !u.IsDefaultPort || u.UserInfo.Length != 0) return null;

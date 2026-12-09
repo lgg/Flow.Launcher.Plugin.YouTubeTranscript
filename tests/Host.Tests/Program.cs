@@ -42,7 +42,7 @@ internal static class Program
         Directory.CreateDirectory(dir);
         const string id="dQw4w9WgXcQ";
         var api=DispatchProxy.Create<IPublicAPI,FakeFlow>();
-        var metadata=new PluginMetadata{ID="89d04b9f-6a67-4b13-bbca-87671394ed58",Name="YouTube Transcript",Version="0.1.1"};
+        var metadata=new PluginMetadata{ID="89d04b9f-6a67-4b13-bbca-87671394ed58",Name="YouTube Transcript",Version=typeof(Main).Assembly.GetName().Version!.ToString(3)};
         typeof(PluginMetadata).GetProperty(nameof(PluginMetadata.PluginSettingsDirectoryPath))!.SetValue(metadata,dir);
         var ctx=new PluginInitContext(metadata,api);
         var provider=new FixtureProvider();
@@ -86,12 +86,17 @@ internal static class Program
                 Check(saved?.Text=="Привет 🌍","background result persisted");
                 var history=await plugin.QueryAsync(Q("Example"),default);
                 Check(history.Any(x=>x.Title=="Example"),"search saved title");
-                var refresh=(await plugin.QueryAsync(Q(Video.Url(id)),default)).Single(x=>x.Title=="Retranscribe video");
+                var beforeRefresh=await plugin.QueryAsync(Q(Video.Url(id)),default);
+                var staleDelete=beforeRefresh.Single(x=>x.Title=="Delete cached transcript");
+                var refresh=beforeRefresh.Single(x=>x.Title=="Retranscribe video");
                 refresh.Action(new ActionContext());
                 await Until(async()=>provider.Calls==2&&(await plugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
                 refresh.Action(new ActionContext());
                 await Task.Delay(50);
                 Check(provider.Calls==2,"stale refresh cannot spend another credit");
+                staleDelete.Action(new ActionContext());
+                await Task.Delay(100);
+                Check(new Cache(Path.Combine(dir,"Transcripts")).Read(id)!=null,"stale delete cannot delete refreshed transcript");
             }
             using(var restarted=new Main(()=>provider))
             {
