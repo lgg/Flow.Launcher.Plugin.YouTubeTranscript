@@ -226,9 +226,16 @@ internal static class Program
                 Check(oldSkipped&&maxConcurrent==1,"superseded write skipped and workers never overlap");
                 Check(provider.Calls==2,"copy uses saved transcript without network request");
             }
+            var timedCopied=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using(var timedPlugin=new Main(()=>provider,(text,current,_)=>{if(!current())return false;timedCopied.TrySetResult(text);return true;}))
+            {
+                await timedPlugin.InitAsync(ctx);
+                (await timedPlugin.QueryAsync(Q(Video.Url(otherId)),default)).Single(x=>x.Title=="Copy transcript with timestamps").Action(new ActionContext());
+                Check(await timedCopied.Task.WaitAsync(TimeSpan.FromSeconds(10))=="[0:00] "+longText,"timed action copies its exact variant");
+            }
             var savedText=copyCache.Read(otherId)!.Text;
             string? editedCopy=null;
-            var viewer=new TranscriptWindow("fixture",savedText,false,false,(text,_)=>{editedCopy=text;return Task.FromResult(true);});
+            var viewer=new TranscriptWindow("fixture","Original text",false,false,(text,_)=>{editedCopy=text;return Task.FromResult(true);});
             viewer.Show();
             try
             {
@@ -241,6 +248,16 @@ internal static class Program
                 Check(editedCopy=="temporary","selected text copied");
             }
             finally{viewer.Close();}
+            using(var viewerLifetime=new CancellationTokenSource())
+            {
+                var shown=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var running=TranscriptWindow.ShowIndependentAsync("independent","[0:00] Sample",true,true,(_,_)=>Task.FromResult(true),viewerLifetime.Token,window=>{
+                    shown.TrySetResult(window.Owner==null&&window.IsVisible&&window.ShowInTaskbar&&Environment.CurrentManagedThreadId!=uiThread&&Thread.CurrentThread.GetApartmentState()==ApartmentState.STA);
+                });
+                try{Check(await shown.Task.WaitAsync(TimeSpan.FromSeconds(10)),"independent viewer has its own STA and no owner");}
+                finally{viewerLifetime.Cancel();}
+                await running.WaitAsync(TimeSpan.FromSeconds(10));
+            }
             var system=EditorLaunch.Create(new Settings{ViewerMode="System default"},"C:\\test transcript.txt");
             Check(system.UseShellExecute&&system.FileName.EndsWith("test transcript.txt"),"system viewer uses file association");
             var editorExe=Environment.ProcessPath!;

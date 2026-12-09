@@ -252,11 +252,11 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var serial=Interlocked.Increment(ref copySerial);
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,lifetime.Token);
         bool IsCurrent()=>serial==Volatile.Read(ref copySerial)&&Volatile.Read(ref disposed)==0&&!linked.IsCancellationRequested;
-        await copyGate.WaitAsync(linked.Token);
+        await copyGate.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
             if(!IsCurrent())return false;
-            return await NativeTextClipboard.RunStaAsync(()=>writeClipboard(text,IsCurrent,linked.Token));
+            return await NativeTextClipboard.RunStaAsync(()=>writeClipboard(text,IsCurrent,linked.Token)).ConfigureAwait(false);
         }
         finally{copyGate.Release();}
     }
@@ -299,14 +299,14 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                     var dark=await dispatcher.InvokeAsync(()=>Application.Current.TryFindResource("Color02B") is System.Windows.Media.SolidColorBrush brush&&
                         (brush.Color.R*299+brush.Color.G*587+brush.Color.B*114)<128000);
                     if(Volatile.Read(ref disposed)==0)
-                        TranscriptWindow.ShowIndependent(item.Title??id,text,timestamps,dark,CopyFromViewer,lifetime.Token,Log);
+                        await TranscriptWindow.ShowIndependentAsync(item.Title??id,text,timestamps,dark,CopyFromViewer,lifetime.Token);
                     return;
                 }
                 var path=cache!.Export(id,timestamps);
                 if(Volatile.Read(ref disposed)!=0)return;
                 using var process=Process.Start(EditorLaunch.Create(cfg,path));
             }
-            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
+            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)

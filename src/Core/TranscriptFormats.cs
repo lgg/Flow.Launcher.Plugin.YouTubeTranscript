@@ -11,7 +11,7 @@ internal static class TranscriptFormats
     internal static string Stamp(double seconds)
     {
         if(!ValidSeconds(seconds))throw new ProviderException("Invalid caption timestamp.");
-        var t=TimeSpan.FromSeconds(seconds);
+        var t=TimeSpan.FromMilliseconds(Math.Round(seconds*1000,MidpointRounding.AwayFromZero));
         return string.Create(CultureInfo.InvariantCulture,$"[{(long)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds:000}]");
     }
     internal static void Append(StringBuilder output,string value,string separator)

@@ -12,7 +12,7 @@ Free web use does not imply free or authorized programmatic access.
 The selected provider is used explicitly, without fallback to another service. TubeTranscript.com is experimental and may change or become unavailable.
 
 ## TubeTranscript.com (experimental)
-No account, API key or local tools are required by the adapter. Segment start/end fields are retained as real start timecodes in the timed variant. It retrieves existing captions via an unofficial web endpoint, so availability may change. The request and response format were captured in a browser and covered by synthetic tests; independent live access from the installed plugin remains unverified. No browser credentials or access-control bypasses are used. See [manual acceptance](validation.md).
+No account, API key or local tools are required by the adapter. The segment start field supplies real timecodes; the end field is validated. The plain variant contains the same caption text without timecodes. It retrieves existing captions via an unofficial web endpoint, so availability may change. The request and response format were captured in a browser and covered by synthetic tests; independent live access from the installed plugin remains unverified. No browser credentials or access-control bypasses are used. See [manual acceptance](validation.md).
 
 ## YouTube Transcript AI
 GET https://youtube-transcript.ai/transcript/{videoId}.txt with a personal Bearer key. Full UTF-8 timestamped Markdown; the plugin separates caption paragraphs from metadata and provides both text variants. Captions are required by the documented API. Repeated requests count toward quota, even if cached remotely.
