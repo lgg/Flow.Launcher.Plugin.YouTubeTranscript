@@ -74,7 +74,7 @@ internal sealed class TranscriptWindow:Window
         try
         {
             var text=await NativeTextClipboard.RunStaAsync(()=>Clipboard.GetText(TextDataFormat.UnicodeText));
-            if(!closed.IsCancellationRequested&&revision==editRevision&&start==Editor.SelectionStart&&length==Editor.SelectionLength)
+            if(text.Length>0&&!closed.IsCancellationRequested&&revision==editRevision&&start==Editor.SelectionStart&&length==Editor.SelectionLength)
                 Editor.SelectedText=text;
         }
         catch(Exception){if(!closed.IsCancellationRequested)Status.Text="Clipboard unavailable. Try again.";}

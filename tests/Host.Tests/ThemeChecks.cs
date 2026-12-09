@@ -19,6 +19,7 @@ internal static class ThemeChecks
     private static async Task Pump()=>await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     private static async Task VerifyCombo(ComboBox combo,Brush fg,Brush bg)
     {
+        combo.BringIntoView();await Pump();
         combo.ApplyTemplate();
         var toggle=(ToggleButton)combo.Template.FindName("DropToggle",combo);
         toggle.ApplyTemplate();
@@ -83,7 +84,7 @@ internal static class ThemeChecks
         finally{host.Close();}
         foreach(bool dark in new[]{false,true})
         {
-            var viewer=new TranscriptWindow("theme fixture","Sample",false,dark,(_,_)=>Task.FromResult(true));
+            var viewer=new TranscriptWindow("theme fixture",string.Join("\n",Enumerable.Repeat("Sample text",200)),false,dark,(_,_)=>Task.FromResult(true));
             viewer.Show();
             try
             {
@@ -93,7 +94,8 @@ internal static class ThemeChecks
                 Check(Same(((Border)viewer.Editor.Template.FindName("Frame",viewer.Editor)).Background,bg),"viewer editor template");
                 Check(Same(((Border)viewer.CopyButton.Template.FindName("Frame",viewer.CopyButton)).Background,bg),"viewer button template");
                 var scroll=Descendant<ScrollBar>(viewer.Editor);
-                if(scroll!=null){scroll.ApplyTemplate();Check(scroll.Template.FindName("PART_Track",scroll) is Track&&Same(scroll.Background,bg),"viewer scrollbar palette");}
+                Check(scroll!=null,"viewer scrollbar exists");
+                scroll!.ApplyTemplate();Check(scroll.Template.FindName("PART_Track",scroll) is Track&&Same(scroll.Background,bg),"viewer scrollbar palette");
                 var menu=viewer.Editor.ContextMenu;menu.PlacementTarget=viewer.Editor;menu.IsOpen=true;
                 try{await Pump();menu.ApplyTemplate();Check(Same(((Border)menu.Template.FindName("MenuFrame",menu)).Background,bg),"viewer context menu");}
                 finally{menu.IsOpen=false;await Pump();}

@@ -122,12 +122,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             try
             {
                 var text=await NativeTextClipboard.RunStaAsync(()=>Clipboard.GetText(TextDataFormat.UnicodeText));
+                var parsed=Video.Parse(text);
                 if(!IsCurrent())return;
                 var dispatcher=Application.Current?.Dispatcher;
                 if(dispatcher==null||dispatcher.HasShutdownStarted)return;
                 await dispatcher.InvokeAsync(()=>{
                     if(!IsCurrent())return;
-                    if(Video.Parse(text) is {} id)context.API.ChangeQuery(view.Query.ActionKeyword+" "+Video.Url(id),true);
+                    if(parsed is {} id)context.API.ChangeQuery(view.Query.ActionKeyword+" "+Video.Url(id),true);
                     else Notice("Invalid clipboard","Copy a YouTube link first.",IsCurrent);
                 });
             }
@@ -302,7 +303,6 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         _=Task.Run(async()=>{
-            history.TryGetValue(id,out var expected);
             try
             {
                 var cfg=Volatile.Read(ref settings);
@@ -326,7 +326,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 },token);
             }
             catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
-            catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
+            catch(Exception ex){Log(ex);Notice("Open failed",ex is ProviderException?ex.Message:"Check the saved entry or viewer settings and try again.");}
         });return false;
     }
     private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)
