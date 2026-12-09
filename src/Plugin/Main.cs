@@ -19,7 +19,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private Settings settings=new();
     private readonly ConcurrentDictionary<string,TranscriptSummary> history=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string,string> errors=new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string,Failure> errors=new(StringComparer.Ordinal);
     private readonly SemaphoreSlim queue=new(1,1);
     private readonly CancellationTokenSource lifetime=new();
     private readonly object gate=new();
@@ -31,6 +31,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private volatile string? settingsError;
     private View? current;
     private sealed record View(Query Query,CancellationToken Token,string? Id);
+    private sealed record Failure(string Message);
     private sealed class Job(CancellationTokenSource cancellation)
     {
         public CancellationTokenSource Cancellation {get;}=cancellation;
@@ -58,7 +59,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 store=new SettingsStore(Path.Combine(root,"Settings.json"));
                 try{settings=store.Load();}catch(Exception ex){Log(ex);settingsError="Settings could not be loaded. Open settings and save them again.";}
                 cache=new Cache(Path.Combine(root,"Transcripts"));
-                foreach(var id in cache.Ids()){lifetime.Token.ThrowIfCancellationRequested();try{if(cache.ReadSummary(id) is {} item)history[id]=item;}catch(Exception ex){Log(ex);errors[id]="Invalid saved entry. Delete and retry.";}}
+                foreach(var id in cache.Ids()){lifetime.Token.ThrowIfCancellationRequested();try{if(cache.ReadSummary(id) is {} item)history[id]=item;}catch(Exception ex){Log(ex);errors[id]=new("Invalid saved entry. Delete and retry.");}}
             },lifetime.Token);
         }
         catch(Exception ex){startupError="Could not initialize transcript storage.";Log(ex);}
@@ -103,7 +104,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         bool Matches(string id,string? title=null)=>filter.Length==0||id.Contains(filter,StringComparison.OrdinalIgnoreCase)||(title?.Contains(filter,StringComparison.OrdinalIgnoreCase)??false);
         foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
         foreach(var item in history.Where(x=>Matches(x.Key,x.Value.Title)).OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
-        foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)&&Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value,80));
+        foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)&&Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value.Message,80));
         if(rows.Count==0)rows.Add(Row("No matching transcripts","Paste a YouTube video URL or search saved titles",100));
         return rows;
     }
@@ -122,10 +123,10 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             rows.Add(Row("Transcription in progress",job.State,140));
             rows.Add(Row("Cancel transcription","Keep the previous saved result",100,()=>CancelJob(id,job)));return rows;
         }
-        if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error,125));
+        if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error.Message,125));
         var cfg=Volatile.Read(ref settings);
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
-        else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item)));
+        else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item,error)));
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id,item,error)));
         return rows;
@@ -158,12 +159,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             _=>throw new ProviderException("Select a supported provider in settings.")
         };
     }
-    private bool Start(string id,Settings cfg,TranscriptSummary? expected)
+    private bool Start(string id,Settings cfg,TranscriptSummary? expected,Failure? expectedError)
     {
         lock(gate)
         {
             if(disposed!=0||cache==null||startupError!=null||settingsError!=null||jobs.ContainsKey(id)||pendingDeletes.Contains(id)||!ReferenceEquals(cfg,Volatile.Read(ref settings)))return false;
-            if(!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected))return false;
+            if(!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected)||
+               !ReferenceEquals(errors.TryGetValue(id,out var failure)?failure:null,expectedError))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
             var job=new Job(new CancellationTokenSource());jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
         }
@@ -184,8 +186,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             lock(gate){history[id]=Cache.Describe(transcript);errors.TryRemove(id,out _);}
             ready=true;
         }
-        catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]="Cancelled or timed out. You can retry.";}
-        catch(Exception ex){errors[id]=ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.";Log(ex);}
+        catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]=new("Cancelled or timed out. You can retry.");}
+        catch(Exception ex){errors[id]=new(ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.");Log(ex);}
         finally
         {
             Task cancellationWork;
@@ -240,7 +242,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             if(expected!=null&&history.TryGetValue(id,out var actual)&&ReferenceEquals(actual,expected))
             {
                 history.TryRemove(id,out _);
-                errors[id]="Saved entry missing or invalid. Get the transcript again.";
+                errors[id]=new("Saved entry missing or invalid. Get the transcript again.");
             }
         }
         Publish();
@@ -254,12 +256,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             catch(Exception ex){if(ex is FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)MarkInvalid(id,expected);Log(ex);Notice("Open failed","Check the saved entry or try getting the transcript again.");}
         });return false;
     }
-    private bool Delete(string id,TranscriptSummary? expected,string? expectedError)
+    private bool Delete(string id,TranscriptSummary? expected,Failure? expectedError)
     {
         lock(gate)
         {
             if(jobs.ContainsKey(id)||disposed!=0||!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected)||
-               !string.Equals(errors.TryGetValue(id,out var failure)?failure:null,expectedError,StringComparison.Ordinal)||!pendingDeletes.Add(id))return false;
+               !ReferenceEquals(errors.TryGetValue(id,out var failure)?failure:null,expectedError)||!pendingDeletes.Add(id))return false;
         }
         Interlocked.Increment(ref copySerial);
         _=Task.Run(()=>{

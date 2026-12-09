@@ -177,6 +177,31 @@ internal static class Program
                 await Until(async()=> (await cancelPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
                 Check(!cancelProvider.TimedOut&&new Cache(Path.Combine(dir,"Transcripts")).Read(id)?.Text=="Привет 🌍","cancel preserves saved transcript");
             }
+            var failing=new RepeatedFailureProvider();
+            using(var retryPlugin=new Main(()=>failing))
+            {
+                await retryPlugin.InitAsync(ctx);
+                var firstRows=await retryPlugin.QueryAsync(Q(Video.Url(id)),default);
+                var firstAction=firstRows.Single(x=>x.Title=="Retranscribe video");
+                firstAction.Action(new ActionContext());
+                await Until(async()=>failing.Calls==1&&(await retryPlugin.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Last attempt failed")&&(await retryPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                firstAction.Action(new ActionContext());
+                await Task.Delay(50);
+                Check(failing.Calls==1,"old refresh cannot resend after failure");
+                var retryRows=await retryPlugin.QueryAsync(Q(Video.Url(id)),default);
+                var retry=retryRows.Single(x=>x.Title=="Retranscribe video");
+                var oldDelete=retryRows.Single(x=>x.Title=="Delete cached transcript");
+                retry.Action(new ActionContext());
+                await Until(async()=>failing.Calls==2&&(await retryPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                retry.Action(new ActionContext());
+                oldDelete.Action(new ActionContext());
+                await Task.Delay(100);
+                Check(failing.Calls==2&&new Cache(Path.Combine(dir,"Transcripts")).Read(id)?.Text=="Привет 🌍","identical failure messages do not revive stale refresh or delete");
+            }
+            using(var locked=new FileStream(Path.Combine(dir,"Settings.json"),FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                try{_ = store.Load();throw new Exception("inaccessible settings replaced with defaults");}catch(IOException){}
+            }
             File.WriteAllText(Path.Combine(dir,"Settings.json"),"{broken");
             using(var recovered=new Main(()=>provider))
             {
@@ -226,5 +251,16 @@ internal sealed class BlockingCancellationProvider:IVideoProvider
         Started.TrySetResult(true);
         await Task.Delay(Timeout.Infinite,token);
         throw new InvalidOperationException("Cancellation fixture unexpectedly completed.");
+    }
+}
+
+internal sealed class RepeatedFailureProvider:IVideoProvider
+{
+    private int calls;
+    public int Calls=>Volatile.Read(ref calls);
+    public Task<Transcript> GetAsync(string id,CancellationToken token)
+    {
+        Interlocked.Increment(ref calls);
+        return Task.FromException<Transcript>(new ProviderException("Fixture failure"));
     }
 }
