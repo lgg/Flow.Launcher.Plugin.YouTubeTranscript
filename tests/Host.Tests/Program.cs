@@ -60,6 +60,18 @@ internal static class Program
             Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","oversize settings do not replace valid file");
             store.Save(store.Load() with {Provider="TubeTranscript.com"});
             Check(store.Load().Provider=="TubeTranscript.com","Tube provider persisted");
+            var initialFailure=new RepeatedFailureProvider();
+            using(var fresh=new Main(()=>initialFailure))
+            {
+                await fresh.InitAsync(ctx);
+                var rows=await fresh.QueryAsync(Q(Video.Url(id)),default);
+                rows.Single(x=>x.Title=="Get transcript").Action(new ActionContext());
+                await Until(async()=>initialFailure.Calls==1&&(await fresh.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Last attempt failed")&&(await fresh.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                var failed=await fresh.QueryAsync(Q(Video.Url(id)),default);
+                failed.Single(x=>x.Title=="Clear failed attempt").Action(new ActionContext());
+                await Until(async()=>(await fresh.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Last attempt failed"));
+                Check(!Directory.Exists(Path.Combine(dir,"Transcripts")),"first failure cleared without cache creation");
+            }
             using(var plugin=new Main(()=>provider))
             {
                 await plugin.InitAsync(ctx);

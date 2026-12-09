@@ -39,27 +39,50 @@ public sealed class Cache(string root)
             &&ValidText(value.Text)
             ?value:throw new InvalidDataException("Invalid cached transcript.");
     }
+    private static Transcript? ReadMatching(string path,string id)
+    {
+        var value=ReadRecord(path);
+        if(value!=null&&value.Id!=id)throw new InvalidDataException("Mismatched cached transcript.");
+        return value;
+    }
     public Transcript? Read(string id)
     {
         var path=FileFor(id);
-        var value=ReadRecord(path);
-        if(value!=null)
-            return value.Id==id?value:throw new InvalidDataException("Mismatched cached transcript.");
+        try
+        {
+            var current=ReadMatching(path,id);
+            if(current!=null)return current;
+        }
+        catch(Exception ex) when(ex is InvalidDataException or JsonException){}
         lock(diskGate)
         {
-            value=ReadRecord(path);
-            if(value!=null)return value.Id==id?value:throw new InvalidDataException("Mismatched cached transcript.");
+            Exception? invalid=null;
+            try
+            {
+                var current=ReadMatching(path,id);
+                if(current!=null)return current;
+            }
+            catch(Exception ex) when(ex is InvalidDataException or JsonException){invalid=ex;}
             var legacy=LegacyFor(id);
-            value=ReadRecord(legacy);
-            if(value==null||value.Id!=id)return null;
-            TryMigrate(legacy,value.Id);
-            return value;
+            var value=ReadRecord(legacy);
+            if(value?.Id==id)
+            {
+                TryMigrate(legacy,id);
+                return value;
+            }
+            if(invalid!=null)throw new InvalidDataException("Invalid cached transcript.",invalid);
+            return null;
         }
+    }
+    private static void DeleteIfPresent(string path)
+    {
+        try{File.Delete(path);}
+        catch(DirectoryNotFoundException){}
     }
     private static void DeleteDerived(string path)
     {
-        File.Delete(Path.ChangeExtension(path,".meta.json"));
-        File.Delete(Path.ChangeExtension(path,".txt"));
+        DeleteIfPresent(Path.ChangeExtension(path,".meta.json"));
+        DeleteIfPresent(Path.ChangeExtension(path,".txt"));
     }
     private static void TryDeleteExport(string path)
     {
@@ -71,13 +94,24 @@ public sealed class Cache(string root)
         var target=FileFor(id);
         try
         {
+            Transcript? current;
+            try{current=ReadMatching(target,id);}
+            catch(Exception ex) when(ex is InvalidDataException or JsonException){current=null;}
+            if(current!=null)
+            {
+                DeleteDerived(legacy);
+                DeleteIfPresent(legacy);
+                return;
+            }
+            // A valid legacy record can replace a damaged destination, never the reverse.
+            DeleteIfPresent(IndexPath(id));
+            File.Move(legacy,target,true);
+            TryDeleteExport(target);
             DeleteDerived(legacy);
-            if(File.Exists(target))File.Delete(legacy);
-            else File.Move(legacy,target);
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
         {
-            // The original record remains readable if a legacy file is locked.
+            // Migration is optional: a failed move leaves the valid source in place.
         }
     }
     public TranscriptSummary? ReadSummary(string id)
@@ -179,7 +213,7 @@ public sealed class Cache(string root)
             var path=FileFor(id);
             RemoveMatchingLegacy(id);
             DeleteDerived(path);
-            File.Delete(path);
+            DeleteIfPresent(path);
         }
     }
     public IEnumerable<string> Ids()

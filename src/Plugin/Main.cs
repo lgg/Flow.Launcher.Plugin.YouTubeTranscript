@@ -128,7 +128,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
         else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item,error)));
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
-        if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id,item,error)));
+        if(found||error!=null)rows.Add(Row(found?"Delete cached transcript":"Clear failed attempt",found?"Remove the local result":"Remove the failed entry and any invalid local record",50,()=>Delete(id,item,error)));
         return rows;
     }
     private bool CancelJob(string id,Job expected)
