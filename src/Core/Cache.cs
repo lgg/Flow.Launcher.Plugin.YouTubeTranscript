@@ -28,7 +28,18 @@ public sealed class Cache(string root)
         }
         finally { File.Delete(temp); }
     }
-    public void Delete(string id) => File.Delete(FileFor(id));
+    public string Export(string id)
+    {
+        var item=Read(id)??throw new InvalidOperationException("Transcript no longer exists.");
+        var path=Path.ChangeExtension(FileFor(id),".txt");
+        var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{File.WriteAllText(tmp,item.Text,new System.Text.UTF8Encoding(false));File.Move(tmp,path,true);return path;}
+        finally{File.Delete(tmp);}
+    }
+    public void Delete(string id)
+    {
+        var path=FileFor(id);File.Delete(Path.ChangeExtension(path,".txt"));File.Delete(path);
+    }
     public IEnumerable<string> Ids() => Directory.Exists(root)
         ? Directory.EnumerateFiles(root, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(Video.ValidId)
         : Enumerable.Empty<string>();

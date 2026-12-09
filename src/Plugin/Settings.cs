@@ -70,7 +70,7 @@ internal sealed class SettingsPanel : ScrollViewer
             button.IsEnabled=false;
             try
             {
-                _=YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
+                _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
                 var updated=new Settings{Provider=(string)providers.SelectedItem,TranscriptAiKey=SettingsStore.Protect(ai.Password),TranscriptApiKey=SettingsStore.Protect(api.Password),SupadataKey=SettingsStore.Protect(supa.Password),GroqKey=SettingsStore.Protect(groq.Password),LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
                 await save(updated);status.Text="Settings saved.";
             }

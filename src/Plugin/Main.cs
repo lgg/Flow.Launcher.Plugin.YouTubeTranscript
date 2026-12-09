@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using YouTubeTranscript.Core;
@@ -23,7 +24,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private int disposed;
     private string? startupError;
     private View? current;
-    private sealed record Summary(string Source,int Characters,DateTimeOffset Created);
+    private sealed record Summary(string Source,int Characters,DateTimeOffset Created,string? Title);
     private sealed record View(Query Query,CancellationToken Token,string? Id);
     private sealed class Job(CancellationTokenSource cancellation)
     {
@@ -51,7 +52,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var target=store??throw new InvalidOperationException();
         await Task.Run(()=>target.Save(value),lifetime.Token);Volatile.Write(ref settings,value);startupError=null;Publish();
     });
-    private static Summary Describe(Transcript t)=>new(t.Source,t.Text.Length,t.Created);
+    private static Summary Describe(Transcript t)=>new(t.Source,t.Text.Length,t.Created,t.Title);
     public Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -66,7 +67,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(!string.IsNullOrWhiteSpace(v.Query.Search))return [Row("Enter a YouTube video URL","Watch, Shorts, youtu.be or an 11-character video ID",100)];
         var rows=new List<Result>{Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v.Query.ActionKeyword))};
         foreach(var pair in jobs.Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
-        foreach(var item in history.OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
+        foreach(var item in history.OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
         foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value,80));
         return rows;
     }
@@ -79,7 +80,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private List<Result> VideoRows(string id)
     {
         var rows=new List<Result>();var found=history.TryGetValue(id,out var item);
-        if(found)rows.Add(Row("Copy full transcript",$"{item!.Characters:N0} characters · {item.Source} · Cached",150,()=>Copy(id)));
+        if(found)rows.Add(Row("Copy full transcript",$"{item!.Title??id} · {item.Characters:N0} characters · {item.Source} · Cached",150,()=>Copy(id)));
         if(jobs.TryGetValue(id,out var job))
         {
             rows.Add(Row("Transcription in progress",job.State,140));
@@ -88,6 +89,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error,125));
         var cfg=Volatile.Read(ref settings);
         rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg)));
+        if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id)));
         return rows;
     }
@@ -149,6 +151,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 Notice("Transcript copied",$"{text.Length:N0} characters copied in full.");
             }
             catch(OperationCanceledException){}catch(Exception ex){Log(ex);Notice("Copy failed","The saved transcript remains available.");}
+        });return false;
+    }
+    private bool Open(string id)
+    {
+        _=Task.Run(()=>{
+            try{var path=cache!.Export(id);using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
+            catch(Exception ex){Log(ex);Notice("Open failed","The saved transcript remains available.");}
         });return false;
     }
     private bool Delete(string id)

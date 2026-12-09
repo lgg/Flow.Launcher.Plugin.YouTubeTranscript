@@ -21,6 +21,8 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
         catch(OperationCanceledException)
         {
             try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}
+            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+            await Task.WhenAll(stdout,stderr).WaitAsync(TimeSpan.FromSeconds(15));
             throw;
         }
         if(process.ExitCode!=0)throw new ProviderException("Audio tool failed. Check the configured tool, video availability and disk space.");

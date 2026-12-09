@@ -13,9 +13,10 @@ try{
     var cache=new Cache(dir);var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
     cache.Save(new(id,"test","ru",longText,DateTimeOffset.UtcNow));
     Check(cache.Read(id)?.Text==longText,"full Unicode roundtrip");
+    Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
     Check(cache.Read(id)?.Text==longText,"previous result preserved");
-    cache.Delete(id);Check(cache.Read(id)==null,"delete");
+    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")),"delete");
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");

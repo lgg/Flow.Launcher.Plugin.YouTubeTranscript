@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 
 namespace YouTubeTranscript.Core;
-public sealed record Transcript(string Id, string Source, string Language, string Text, DateTimeOffset Created);
+public sealed record Transcript(string Id, string Source, string Language, string Text, DateTimeOffset Created, string? Title = null);
 public interface IVideoProvider
 {
     Task<Transcript> GetAsync(string id, CancellationToken token);
@@ -56,7 +56,9 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
         var (_, body) = await http.Send(req, ct);
         if (!body.StartsWith("# Transcript:", StringComparison.Ordinal)) throw new ProviderException("Unexpected transcript format.");
-        return new(id, "YouTube Transcript AI", "auto", body, DateTimeOffset.UtcNow);
+        var firstLine = body.Split('\n', 2)[0].TrimEnd('\r');
+        var title = firstLine["# Transcript:".Length..].Trim();
+        return new(id, "YouTube Transcript AI", "auto", body, DateTimeOffset.UtcNow, title);
     }
 }
 
@@ -94,7 +96,7 @@ public sealed class Supadata(ProviderHttp http, string key, bool generate = fals
         {
             using var started = JsonDocument.Parse(body);
             var job = started.RootElement.GetProperty("jobId").GetString();
-            if (string.IsNullOrWhiteSpace(job) || job.Length > 128) throw new ProviderException("Invalid remote job ID.");
+            if (!Guid.TryParse(job, out _)) throw new ProviderException("Invalid remote job ID.");
             while (true)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), ct);
