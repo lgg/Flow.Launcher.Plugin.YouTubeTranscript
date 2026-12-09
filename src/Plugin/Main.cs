@@ -299,6 +299,18 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         Publish();
     }
+    private async Task<Transcript> ReadSavedForOpenAsync(string id,CancellationToken token)
+    {
+        // Atomic cache publication already guarantees complete records; retry only actual
+        // Windows file-sharing/lock contention, never invalid or missing transcripts.
+        for(int attempt=0;;attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try{return ReadSaved(id);}
+            catch(IOException ex) when(attempt<5&&(ex.HResult&0xFFFF) is 32 or 33)
+            {await Task.Delay(100,token).ConfigureAwait(false);}
+        }
+    }
     private bool Open(string id,bool timestamps)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
@@ -306,9 +318,9 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             try
             {
                 var cfg=Volatile.Read(ref settings);
-                var item=ReadSaved(id);
-                var text=item.SelectText(timestamps);
                 var token=lifetime.Token;
+                var item=await ReadSavedForOpenAsync(id,token);
+                var text=item.SelectText(timestamps);
                 await EditorLaunch.OpenAsync(cfg,async()=>{
                     var dispatcher=Application.Current?.Dispatcher;
                     bool dark=false;

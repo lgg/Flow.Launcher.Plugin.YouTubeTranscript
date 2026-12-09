@@ -280,8 +280,18 @@ internal static class Program
                     {
                         launcher.Show();
                         var rows=await openPlugin.QueryAsync(Q(Video.Url(openId)),default);
-                        rows.Single(x=>x.Title==action).Action(new ActionContext());
-                        launcher.Hide();
+                        if(action=="Open transcript without timestamps")
+                        {
+                            using var locked=new FileStream(Path.Combine(dir,"Transcripts",Cache.FileKey(openId)+".json"),FileMode.Open,FileAccess.Read,FileShare.None);
+                            rows.Single(x=>x.Title==action).Action(new ActionContext());
+                            launcher.Hide();
+                            await Task.Delay(150);
+                        }
+                        else
+                        {
+                            rows.Single(x=>x.Title==action).Action(new ActionContext());
+                            launcher.Hide();
+                        }
                         await Until(()=>Task.FromResult(Application.Current.Windows.OfType<TranscriptWindow>().Any(x=>x.IsVisible&&x.Title.Contains("Real open fixture"))));
                         var opened=Application.Current.Windows.OfType<TranscriptWindow>().Single(x=>x.IsVisible&&x.Title.Contains("Real open fixture"));
                         try
