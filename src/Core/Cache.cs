@@ -55,6 +55,12 @@ public sealed class Cache(string root)
         File.Delete(Path.ChangeExtension(path,".meta.json"));
         File.Delete(Path.ChangeExtension(path,".txt"));
     }
+    private static void TryDeleteDerived(string path)
+    {
+        foreach(var extension in new[]{".meta.json",".txt"})
+            try{File.Delete(Path.ChangeExtension(path,extension));}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+    }
     private void TryMigrate(string legacy,string id)
     {
         var target=FileFor(id);
@@ -130,21 +136,21 @@ public sealed class Cache(string root)
                 throw new InvalidDataException("Empty or oversized transcript.");
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
-            // Stage the new record before invalidating derived files.
-            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token,()=>DeleteDerived(path));
+            // The JSON record is authoritative; a locked derived export must not block a refresh.
+            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token);
+            TryDeleteDerived(path);
             TryIndex(Describe(item));
             // An inaccessible legacy entry cannot invalidate a committed new record.
             try{RemoveMatchingLegacy(item.Id);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
         }
     }
-    private static void Atomic(string path,Action<FileStream> write,CancellationToken token,Action? beforeCommit=null)
+    private static void Atomic(string path,Action<FileStream> write,CancellationToken token)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { write(stream); stream.Flush(true); }
             token.ThrowIfCancellationRequested();
-            beforeCommit?.Invoke();
             File.Move(temp, path, true);
         }
         finally { File.Delete(temp); }

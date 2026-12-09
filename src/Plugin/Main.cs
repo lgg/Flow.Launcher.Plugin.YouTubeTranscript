@@ -28,6 +28,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private readonly HttpClient client=ProviderHttp.Create();
     private int disposed;
     private volatile string? startupError;
+    private volatile string? settingsError;
     private View? current;
     private sealed record View(Query Query,CancellationToken Token,string? Id);
     private sealed class Job(CancellationTokenSource cancellation)
@@ -45,7 +46,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 var root=ctx.CurrentPluginMetadata.PluginSettingsDirectoryPath;
                 if(string.IsNullOrWhiteSpace(root))throw new InvalidOperationException();
                 store=new SettingsStore(Path.Combine(root,"Settings.json"));
-                try{settings=store.Load();}catch(Exception ex){Log(ex);startupError="Settings could not be loaded. Open settings and save them again.";}
+                try{settings=store.Load();}catch(Exception ex){Log(ex);settingsError="Settings could not be loaded. Open settings and save them again.";}
                 cache=new Cache(Path.Combine(root,"Transcripts"));
                 foreach(var id in cache.Ids()){lifetime.Token.ThrowIfCancellationRequested();try{if(cache.ReadSummary(id) is {} item)history[id]=item;}catch(Exception ex){Log(ex);errors[id]="Invalid saved entry. Delete and retry.";}}
             },lifetime.Token);
@@ -54,8 +55,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     public Control CreateSettingPanel()=>new SettingsPanel(Volatile.Read(ref settings),async value=>{
         var target=store??throw new InvalidOperationException();
-        if(cache==null)throw new InvalidOperationException("Storage is not initialized.");
-        await Task.Run(()=>{lock(settingsGate){lifetime.Token.ThrowIfCancellationRequested();target.Save(value);Volatile.Write(ref settings,value);startupError=null;}},lifetime.Token);Publish();
+        if(cache==null||startupError!=null)throw new InvalidOperationException("Storage is not initialized.");
+        await Task.Run(()=>{lock(settingsGate){lifetime.Token.ThrowIfCancellationRequested();target.Save(value);Volatile.Write(ref settings,value);settingsError=null;}},lifetime.Token);Publish();
     });
     public Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
@@ -71,6 +72,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(v.Id is {} id)return VideoRows(id);
         var filter=(v.Query.Search??"").Trim();
         var rows=new List<Result>();
+        if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,100));
         if(filter.Length==0)rows.Add(Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v.Query.ActionKeyword)));
         bool Matches(string id,string? title=null)=>filter.Length==0||id.Contains(filter,StringComparison.OrdinalIgnoreCase)||(title?.Contains(filter,StringComparison.OrdinalIgnoreCase)??false);
         foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
@@ -96,7 +98,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error,125));
         var cfg=Volatile.Read(ref settings);
-        rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item)));
+        if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
+        else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item)));
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id,item,error)));
         return rows;
@@ -119,7 +122,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         lock(gate)
         {
-            if(disposed!=0||cache==null||jobs.ContainsKey(id)||pendingDeletes.Contains(id)||!ReferenceEquals(cfg,Volatile.Read(ref settings)))return false;
+            if(disposed!=0||cache==null||startupError!=null||settingsError!=null||jobs.ContainsKey(id)||pendingDeletes.Contains(id)||!ReferenceEquals(cfg,Volatile.Read(ref settings)))return false;
             if(!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
             var job=new Job(CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token));jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
@@ -136,7 +139,9 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             var transcript=await Provider(cfg,s=>{job.State=s;Publish();}).GetAsync(id,token);
             token.ThrowIfCancellationRequested();
             if(transcript.Id!=id)throw new ProviderException("Provider returned a different video.");
-            cache!.Save(transcript,token);history[id]=Cache.Describe(transcript);ready=true;
+            cache!.Save(transcript,token);
+            lock(gate){history[id]=Cache.Describe(transcript);errors.TryRemove(id,out _);}
+            ready=true;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]="Cancelled or timed out. You can retry.";}
         catch(Exception ex){errors[id]=ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.";Log(ex);}
@@ -179,8 +184,14 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private void MarkInvalid(string id,TranscriptSummary? expected)
     {
-        if(expected!=null&&((ICollection<KeyValuePair<string,TranscriptSummary>>)history).Remove(new(id,expected)))
-            errors[id]="Saved entry missing or invalid. Get the transcript again.";
+        lock(gate)
+        {
+            if(expected!=null&&history.TryGetValue(id,out var actual)&&ReferenceEquals(actual,expected))
+            {
+                history.TryRemove(id,out _);
+                errors[id]="Saved entry missing or invalid. Get the transcript again.";
+            }
+        }
         Publish();
     }
     private bool Open(string id)
