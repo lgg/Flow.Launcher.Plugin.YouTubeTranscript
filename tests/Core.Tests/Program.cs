@@ -58,6 +58,28 @@ try{await new LocalUrlProvider(new ProviderHttp(mismatch),localUri,null,null).Ge
 try{LocalUrlProvider.ValidateEndpoint("http://example.com/transcribe");throw new Exception("insecure local URL accepted");}catch(ProviderException){}
 using var limited=new HttpClient(new Fixture(_=>new(HttpStatusCode.TooManyRequests)));
 try{await new YtTranscript(new ProviderHttp(limited),"test").GetAsync(id,CancellationToken.None);throw new Exception("quota accepted");}catch(ProviderException){}
+async Task Reject(Func<Task> action,Type type)
+{
+    try{await action();}catch(Exception ex) when(type.IsInstanceOfType(ex)){return;}
+    throw new Exception("Expected "+type.Name);
+}
+using var wrongAi=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Wrong\nSource video: https://www.youtube.com/watch?v=jNQXAC9IVRw\n[0:00] Wrong")}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(wrongAi),"test").GetAsync(id,default),typeof(ProviderException));
+using var html=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("<html>login required</html>")}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(html),"test").GetAsync(id,default),typeof(ProviderException));
+using var redirect=new HttpClient(new Fixture(_=>new(HttpStatusCode.Redirect)));
+await Reject(()=>new TranscriptAi(new ProviderHttp(redirect),"test").GetAsync(id,default),typeof(ProviderException));
+using var cancelledHttp=new CancellationTokenSource();
+cancelledHttp.Cancel();
+await Reject(()=>new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,cancelledHttp.Token),typeof(OperationCanceledException));
+using var speech=new HttpClient(new Fixture(r=>{
+    Check(r.Method==HttpMethod.Post&&r.Content is MultipartFormDataContent,"speech multipart");
+    var parts=(MultipartFormDataContent)r.Content!;
+    Check(parts.Any(x=>x.Headers.ContentDisposition?.Name?.Trim('"')=="file"&&x.Headers.ContentType?.MediaType=="audio/mpeg"),"speech audio MIME");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"text\":\"complete 🌍\"}")};
+}));
+using var sample=new MemoryStream([1,2,3]);
+Check(await new SpeechEndpoint(new ProviderHttp(speech),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(sample,"audio.mp3",default)=="complete 🌍","local speech result");
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

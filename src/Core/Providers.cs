@@ -44,7 +44,7 @@ public sealed class ProviderHttp(HttpClient client)
         return (response.StatusCode, body);
     }
     public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
-    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(char.IsWhiteSpace) ? key : throw new ProviderException("Configure the provider API key.");
+    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(ch=>char.IsWhiteSpace(ch)||char.IsControl(ch)) ? key : throw new ProviderException("Configure the provider API key.");
 }
 
 public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
@@ -166,9 +166,11 @@ public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model
         form.Add(new StringContent(model), "model");
         form.Add(new StringContent("json"), "response_format");
         request.Content = form;
-        var (_, body) = await http.Send(request, ct);
+        var (status, body) = await http.Send(request, ct);
+        if(status!=HttpStatusCode.OK)throw new ProviderException("Speech API must return a completed HTTP 200 response.");
         using var doc = JsonDocument.Parse(body);
-        var text = doc.RootElement.GetProperty("text").GetString();
+        var root=doc.RootElement;
+        var text=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
         return !string.IsNullOrWhiteSpace(text) ? text : throw new ProviderException("No speech detected.");
     }
 }

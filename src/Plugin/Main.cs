@@ -12,6 +12,9 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private const string Icon="Images/icon.png";
     private PluginInitContext context=null!;
     private Cache? cache;
+    private readonly Func<IVideoProvider>? testProvider;
+    public Main(){}
+    internal Main(Func<IVideoProvider> provider){testProvider=provider;}
     private SettingsStore? store;
     private Settings settings=new();
     private readonly ConcurrentDictionary<string,TranscriptSummary> history=new(StringComparer.Ordinal);
@@ -97,6 +100,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private IVideoProvider Provider(Settings cfg,Action<string> progress)
     {
+        if(testProvider!=null)return testProvider();
         var http=new ProviderHttp(client);
         string Key(string value)=>SettingsStore.Unprotect(value);
         return cfg.Provider switch{
@@ -139,6 +143,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private long copySerial;
     private bool Copy(string id)
     {
+        if(Volatile.Read(ref disposed)!=0)return false;
         var serial=Interlocked.Increment(ref copySerial);
         _=Task.Run(async()=>{
             try
@@ -158,6 +163,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private bool Open(string id)
     {
+        if(Volatile.Read(ref disposed)!=0)return false;
         _=Task.Run(()=>{
             try{var path=cache!.Export(id);using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
             catch(Exception ex){Log(ex);Notice("Open failed","The saved transcript remains available.");}
@@ -166,6 +172,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private bool Delete(string id)
     {
         lock(gate){if(jobs.ContainsKey(id)||disposed!=0||!pendingDeletes.Add(id))return false;}
+        Interlocked.Increment(ref copySerial);
         _=Task.Run(()=>{
             try{cache!.Delete(id);history.TryRemove(id,out _);errors.TryRemove(id,out _);}
             catch(Exception ex){Log(ex);Notice("Delete failed","Check local storage permissions.");}

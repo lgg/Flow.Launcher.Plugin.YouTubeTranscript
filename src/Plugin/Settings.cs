@@ -25,7 +25,13 @@ internal sealed class SettingsStore(string path)
     public Settings Load()
     {
         if (!File.Exists(path)) return new();
-        return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid settings.");
+        if(new FileInfo(path).Length>256*1024)throw new InvalidDataException("Settings file too large.");
+        var value=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid settings.");
+        if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg}.Any(x=>x==null))
+            throw new InvalidDataException("Invalid null setting.");
+        if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
+            throw new InvalidDataException("Unknown provider or local mode.");
+        return value;
     }
     public void Save(Settings s)
     {
@@ -39,19 +45,20 @@ internal sealed class SettingsPanel : ScrollViewer
 {
     public SettingsPanel(Settings cfg, Func<Settings,Task> save)
     {
-        var panel=new StackPanel{Margin=new Thickness(12)};
+        var panel=new StackPanel{Margin=new Thickness(16),MaxWidth=760};
+        TextElementTheme(panel);
         Content=panel;VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         void Label(string value)=>panel.Children.Add(new TextBlock{Text=value,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)});
-        TextBox Input(string title,string value){Label(title);var box=new TextBox{Text=value};panel.Children.Add(box);return box;}
+        TextBox Input(string title,string value){Label(title);var box=new TextBox{Text=value,MinHeight=30};Theme(box);panel.Children.Add(box);return box;}
         PasswordBox Secret(string title,string encrypted)
         {
-            Label(title);var box=new PasswordBox();
+            Label(title);var box=new PasswordBox{MinHeight=30};Theme(box);
             try{box.Password=SettingsStore.Unprotect(encrypted);}catch(CryptographicException){Label("Stored key could not be decrypted. Enter it again.");}catch(FormatException){Label("Invalid stored key. Enter it again.");}
             panel.Children.Add(box);return box;
         }
         Label("Default provider");
         string[] names=["Transcript AI","YTTranscript.ai","Local endpoint"];
-        var providers=new ComboBox{ItemsSource=names,SelectedItem=names.Contains(cfg.Provider)?cfg.Provider:names[0]};panel.Children.Add(providers);
+        var providers=new ComboBox{ItemsSource=names,SelectedItem=names.Contains(cfg.Provider)?cfg.Provider:names[0]};Theme(providers);panel.Children.Add(providers);
         Label("YouTube Transcript AI: 10 free requests per day. YTTranscript.ai: paid API key required.");
         var ai=Secret("YouTube Transcript AI key",cfg.TranscriptAiKey);
         var yt=Secret("YTTranscript.ai API key",cfg.YtTranscriptKey);
@@ -59,13 +66,13 @@ internal sealed class SettingsPanel : ScrollViewer
         Label("Local server: connect to an existing service. No AI models are installed by this plugin.");
         string[] modes=["OpenAI audio","URL-to-text"];
         var localMode=new ComboBox{ItemsSource=modes,SelectedItem=modes.Contains(cfg.LocalMode)?cfg.LocalMode:modes[0]};
-        panel.Children.Add(localMode);
+        Theme(localMode);panel.Children.Add(localMode);
         var endpoint=Input("Local transcription endpoint",cfg.LocalEndpoint);
         var model=Input("Local model ID (optional for URL-to-text)",cfg.LocalModel);
         var key=Secret("Local API key (optional)",cfg.LocalKey);
         var extractor=Input("yt-dlp.exe absolute path (audio modes only)",cfg.Extractor);
         var ffmpeg=Input("ffmpeg.exe absolute path (audio modes only)",cfg.Ffmpeg);
-        var button=new Button{Content="Save",Margin=new Thickness(0,12,0,4)};
+        var button=new Button{Content="Save settings",Margin=new Thickness(0,12,0,4),MinHeight=32,HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(12,5,12,5)};Theme(button);
         var status=new TextBlock{TextWrapping=TextWrapping.Wrap};panel.Children.Add(button);panel.Children.Add(status);
         button.Click+=async (_,_)=>{
             button.IsEnabled=false;
@@ -88,5 +95,18 @@ internal sealed class SettingsPanel : ScrollViewer
             catch(Exception){status.Text="Could not save settings. Check the endpoint and local storage.";}
             finally{button.IsEnabled=true;}
         };
+    }
+
+    private static void TextElementTheme(FrameworkElement element)
+    {
+        element.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Color05B");
+    }
+    private static void Theme(Control control)
+    {
+        control.SetResourceReference(Control.ForegroundProperty,"Color05B");
+        control.SetResourceReference(Control.BackgroundProperty,"Color02B");
+        control.SetResourceReference(Control.BorderBrushProperty,"Color14B");
+        if(control is TextBox input)input.SetResourceReference(TextBox.CaretBrushProperty,"Color05B");
+        if(control is PasswordBox secret)secret.SetResourceReference(PasswordBox.CaretBrushProperty,"Color05B");
     }
 }

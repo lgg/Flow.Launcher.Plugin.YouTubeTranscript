@@ -39,6 +39,7 @@ Requires .NET 9 SDK and Windows for the WPF host.
 
 ```powershell
 dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
+dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release
 dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
 ```
 

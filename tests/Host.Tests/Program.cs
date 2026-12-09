@@ -1,0 +1,117 @@
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Flow.Launcher.Plugin;
+using Flow.Launcher.Plugin.YouTubeTranscript;
+using YouTubeTranscript.Core;
+
+internal static class Program
+{
+    [STAThread]
+    public static void Main()
+    {
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        int exit=0;
+        app.Dispatcher.BeginInvoke(new Action(async()=>{
+            try{await Run();Console.WriteLine("Host checks passed.");}
+            catch(Exception ex){Console.Error.WriteLine(ex);exit=1;}
+            finally{app.Shutdown();}
+        }));
+        app.Run();
+        Environment.ExitCode=exit;
+    }
+    private static void Check(bool ok,string label){if(!ok)throw new Exception(label);}
+    private static Query Q(string search)
+    {
+        var q=new Query{ActionKeyword="yt",SearchTerms=search.Split(' ')};
+        typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,search);
+        typeof(Query).GetProperty(nameof(Query.OriginalQuery))!.SetValue(q,"yt "+search);
+        return q;
+    }
+    private static async Task Until(Func<Task<bool>> condition)
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while(!await condition())await Task.Delay(20,deadline.Token);
+    }
+    private static async Task Run()
+    {
+        var dir=Path.Combine(Path.GetTempPath(),"yt-host-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        const string id="dQw4w9WgXcQ";
+        var api=DispatchProxy.Create<IPublicAPI,FakeFlow>();
+        var metadata=new PluginMetadata{ID="89d04b9f-6a67-4b13-bbca-87671394ed58",Name="YouTube Transcript",Version="0.1.0"};
+        typeof(PluginMetadata).GetProperty(nameof(PluginMetadata.PluginSettingsDirectoryPath))!.SetValue(metadata,dir);
+        var ctx=new PluginInitContext(metadata,api);
+        var provider=new FixtureProvider();
+        try
+        {
+            var store=new SettingsStore(Path.Combine(dir,"Settings.json"));
+            var key=SettingsStore.Protect("private-test-key");
+            store.Save(new Settings{TranscriptAiKey=key});
+            Check(!File.ReadAllText(Path.Combine(dir,"Settings.json")).Contains("private-test-key"),"key encrypted");
+            Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","key decrypted");
+            using(var plugin=new Main(()=>provider))
+            {
+                await plugin.InitAsync(ctx);
+                var panel=(SettingsPanel)plugin.CreateSettingPanel();
+                var stack=(StackPanel)panel.Content;
+                var textBox=stack.Children.OfType<TextBox>().First();
+                var button=stack.Children.OfType<Button>().Single();
+                foreach(var (fg,bg) in new[]{(Brushes.Black,Brushes.White),(Brushes.White,Brushes.Black)})
+                {
+                    panel.Resources["Color05B"]=fg;panel.Resources["Color02B"]=bg;panel.Resources["Color14B"]=fg;
+                    Check(Equals(textBox.Foreground,fg)&&Equals(textBox.Background,bg)&&Equals(textBox.CaretBrush,fg),"input theme");
+                    Check(Equals(button.Foreground,fg)&&Equals(button.Background,bg),"button theme");
+                }
+                using var search=new CancellationTokenSource();
+                var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
+                Check(provider.Calls==0,"typing does not send requests");
+                var start=rows.Single(x=>x.Title=="Get transcript");
+                start.Action(new ActionContext());start.Action(new ActionContext());
+                await Until(()=>Task.FromResult(provider.Calls==1));
+                search.Cancel();
+                await plugin.QueryAsync(Q("other"),default);
+                provider.Release.TrySetResult(true);
+                await Until(async()=> (await plugin.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"));
+                Check(provider.Calls==1,"one request after query cancellation");
+                start.Action(new ActionContext());
+                await Task.Delay(50);
+                Check(provider.Calls==1,"stale uncached action cannot resend");
+                var saved=new Cache(Path.Combine(dir,"Transcripts")).Read(id);
+                Check(saved?.Text=="Привет 🌍","background result persisted");
+                var history=await plugin.QueryAsync(Q("Example"),default);
+                Check(history.Any(x=>x.Title=="Example"),"search saved title");
+            }
+            using(var restarted=new Main(()=>provider))
+            {
+                await restarted.InitAsync(ctx);
+                Check((await restarted.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"),"restart restores cache");
+                Check(provider.Calls==1,"cache does not fetch again");
+            }
+        }
+        finally{Directory.Delete(dir,true);}
+    }
+}
+public class FakeFlow:DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method,object?[]? args)
+    {
+        if(method?.ReturnType==typeof(void))return null;
+        return method?.ReturnType.IsValueType==true?Activator.CreateInstance(method.ReturnType):null;
+    }
+}
+internal sealed class FixtureProvider:IVideoProvider
+{
+    private int calls;
+    public int Calls=>Volatile.Read(ref calls);
+    public TaskCompletionSource<bool> Release{get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public async Task<Transcript> GetAsync(string id,CancellationToken token)
+    {
+        Interlocked.Increment(ref calls);
+        await Release.Task.WaitAsync(token);
+        return new(id,"fixture","ru","Привет 🌍",DateTimeOffset.UtcNow,"Example");
+    }
+}
