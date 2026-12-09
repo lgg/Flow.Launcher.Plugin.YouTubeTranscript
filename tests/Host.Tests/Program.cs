@@ -63,6 +63,7 @@ internal static class Program
                 await plugin.InitAsync(ctx);
                 var panel=(SettingsPanel)plugin.CreateSettingPanel();
                 Check(panel.ProviderTabs.Items.Count==5,"general and four provider tabs");
+                Check(panel.ProviderTabs.Items.Cast<TabItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"General","TubeTranscript.com","Transcript AI","YTTranscript.ai","Local"}),"provider navigation order");
                 Check((string)panel.DefaultProvider.SelectedValue=="TubeTranscript.com","saved provider selected");
                 Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
                 panel.LocalMode.SelectedItem="OpenAI audio";
@@ -90,6 +91,8 @@ internal static class Program
                 edit.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(()=>Task.FromResult(edit.SaveButton.IsEnabled));
                 Check(captured?.Provider=="TubeTranscript.com"&&SettingsStore.Unprotect(captured.TranscriptAiKey)=="new-test-key","save preserves settings from another tab");
+                var savedEdit=new SettingsPanel(captured!,_=>Task.CompletedTask);
+                Check(savedEdit.AiKey.Password=="new-test-key","key restored in its provider tab");
                 using var search=new CancellationTokenSource();
                 var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
                 Check(provider.Calls==0,"typing does not send requests");

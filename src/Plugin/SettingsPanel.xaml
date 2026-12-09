@@ -47,7 +47,7 @@
      <Grid KeyboardNavigation.TabNavigation="Local">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TabPanel Grid.Row="0" IsItemsHost="True" KeyboardNavigation.TabIndex="0" Margin="0,0,0,12"/>
-      <ContentPresenter Grid.Row="1" ContentSource="SelectedContent" Margin="0" KeyboardNavigation.TabIndex="1"/>
+      <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent" Margin="0" KeyboardNavigation.TabIndex="1"/>
      </Grid>
     </ControlTemplate></Setter.Value>
    </Setter>
@@ -71,7 +71,7 @@
  <StackPanel Margin="24,20" MaxWidth="900">
   <TextBlock Text="Transcription settings" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,6"/>
   <TextBlock x:Name="ActiveProviderText" Style="{StaticResource Description}" AutomationProperties.LiveSetting="Polite"/>
-  <TabControl x:Name="ProviderTabs">
+  <TabControl x:Name="ProviderTabs" AutomationProperties.Name="Provider settings">
    <TabItem Header="General">
     <StackPanel>
      <Border Style="{StaticResource Card}">

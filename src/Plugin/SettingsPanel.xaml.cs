@@ -68,7 +68,7 @@ internal partial class SettingsPanel : ScrollViewer
         bool dirty = option?.Id != saved.Provider;
         ActiveProviderText.Text = (dirty ? "Selected provider: " : "Default provider: ") + option?.Name +
             (dirty ? " · Save to apply" : "");
-        if (dirty) StatusText.Text = "Save settings to apply your selection.";
+        StatusText.Text = dirty ? "Save settings to apply your selection." : "";
     }
 
     private void OpenProvider(object sender, RoutedEventArgs e)
@@ -130,8 +130,8 @@ internal partial class SettingsPanel : ScrollViewer
         SaveButton.IsEnabled = false;
         ProviderTabs.IsEnabled = false;
         StatusText.Text = "Saving…";
-        string selected = (string)DefaultProvider.SelectedValue;
-        string mode = (string)LocalMode.SelectedItem;
+        string selected = DefaultProvider.SelectedValue as string ?? "";
+        string mode = LocalMode.SelectedItem as string ?? "";
         string ai = AiKey.Password.Trim(), yt = YtKey.Password.Trim(), local = LocalKey.Password.Trim();
         string endpoint = Endpoint.Text.Trim(), model = Model.Text.Trim(), extractor = Extractor.Text.Trim(), ffmpeg = Ffmpeg.Text.Trim();
         int errorTab = selected switch { "Transcript AI" => 2, "YTTranscript.ai" => 3, "Local endpoint" => 4, _ => 0 };
@@ -139,6 +139,8 @@ internal partial class SettingsPanel : ScrollViewer
         {
             var updated = await Task.Run(() =>
             {
+                if (!Options.Any(option => option.Id == selected) || mode is not ("URL-to-text" or "OpenAI audio"))
+                    throw new ProviderException("Select a provider and connection mode.");
                 if (selected == "Transcript AI") _ = ProviderHttp.RequireKey(ai);
                 if (selected == "YTTranscript.ai") _ = ProviderHttp.RequireKey(yt);
                 if (selected == "Local endpoint")
