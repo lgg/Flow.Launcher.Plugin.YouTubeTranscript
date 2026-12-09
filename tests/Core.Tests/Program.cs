@@ -20,6 +20,12 @@ try{
     Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
     Check(cache.Read(id)?.Text==longText,"previous result preserved");
+    foreach(var invalidText in new[]{"before\0after","invalid\uD800"})
+    {
+        try{cache.Save(new(id,"test","ru",invalidText,DateTimeOffset.UtcNow));throw new Exception("accepted invalid clipboard text");}
+        catch(InvalidDataException){}
+        Check(cache.Read(id)?.Text==longText,"invalid text preserves previous record");
+    }
     using(var cancelled=new CancellationTokenSource()){
         cancelled.Cancel();
         try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}

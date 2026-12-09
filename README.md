@@ -23,7 +23,7 @@ For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow
 
 ## Usage
 
-1. Open **Settings → Plugins → YouTube Transcript** to choose a provider on the General tab and save its settings. New installations default to TubeTranscript.com (no key)
+1. Open **Settings → Plugins → YouTube Transcript** to choose a provider on the General tab and save its settings. New installations default to TubeTranscript.com (no key); use an official API if the experimental endpoint is unavailable
 2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
 3. Select **Copy full transcript** when ready
 

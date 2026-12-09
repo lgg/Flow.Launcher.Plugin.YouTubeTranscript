@@ -113,6 +113,16 @@ internal static class Program
                 first.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(()=>Task.FromResult(first.SaveButton.IsEnabled));
                 Check(first.StatusText.Text=="Settings saved."&&SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="second-replacement","same panel can save successive revisions");
+                Settings? cleared=null;
+                var localEdit=new SettingsPanel(new Settings{Provider="Local endpoint",LocalKey="not-valid-base64"},value=>{cleared=value;return Task.CompletedTask;});
+                Check(localEdit.LocalKeyWarning.Visibility==Visibility.Visible,"unreadable local key visible");
+                localEdit.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(localEdit.SaveButton.IsEnabled));
+                Check(cleared==null,"unreadable local key not silently discarded");
+                localEdit.ClearLocalKeyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                localEdit.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(localEdit.SaveButton.IsEnabled));
+                Check(cleared?.LocalKey=="","explicit clear removes unreadable optional key");
                 using var search=new CancellationTokenSource();
                 var rows=await plugin.QueryAsync(Q(Video.Url(id)),search.Token);
                 Check(provider.Calls==0,"typing does not send requests");
@@ -149,6 +159,24 @@ internal static class Program
                 Check((await restarted.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"),"restart restores cache");
                 Check(provider.Calls==2,"cache does not fetch again");
             }
+            var cancelProvider=new BlockingCancellationProvider();
+            using(var cancelPlugin=new Main(()=>cancelProvider))
+            {
+                await cancelPlugin.InitAsync(ctx);
+                var rows=await cancelPlugin.QueryAsync(Q(Video.Url(id)),default);
+                rows.Single(x=>x.Title=="Retranscribe video").Action(new ActionContext());
+                await Until(()=>Task.FromResult(cancelProvider.Started.Task.IsCompleted));
+                var active=await cancelPlugin.QueryAsync(Q(Video.Url(id)),default);
+                try
+                {
+                    active.Single(x=>x.Title=="Cancel transcription").Action(new ActionContext());
+                    await Until(()=>Task.FromResult(cancelProvider.CallbackEntered.Task.IsCompleted));
+                    Check(!cancelProvider.TimedOut,"cancel action does not block the UI on provider callbacks");
+                }
+                finally{cancelProvider.AllowCallback.TrySetResult(true);}
+                await Until(async()=> (await cancelPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                Check(!cancelProvider.TimedOut&&new Cache(Path.Combine(dir,"Transcripts")).Read(id)?.Text=="Привет 🌍","cancel preserves saved transcript");
+            }
             File.WriteAllText(Path.Combine(dir,"Settings.json"),"{broken");
             using(var recovered=new Main(()=>provider))
             {
@@ -180,5 +208,23 @@ internal sealed class FixtureProvider:IVideoProvider
         Interlocked.Increment(ref calls);
         await Release.Task.WaitAsync(token);
         return new(id,"fixture","ru","Привет 🌍",DateTimeOffset.UtcNow,"Example");
+    }
+}
+
+internal sealed class BlockingCancellationProvider:IVideoProvider
+{
+    public TaskCompletionSource<bool> Started{get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<bool> CallbackEntered{get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<bool> AllowCallback{get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public volatile bool TimedOut;
+    public async Task<Transcript> GetAsync(string id,CancellationToken token)
+    {
+        using var registration=token.Register(()=>{
+            CallbackEntered.TrySetResult(true);
+            TimedOut=!AllowCallback.Task.Wait(TimeSpan.FromSeconds(5));
+        });
+        Started.TrySetResult(true);
+        await Task.Delay(Timeout.Infinite,token);
+        throw new InvalidOperationException("Cancellation fixture unexpectedly completed.");
     }
 }

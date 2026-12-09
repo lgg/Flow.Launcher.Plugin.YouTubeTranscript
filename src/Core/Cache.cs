@@ -20,6 +20,12 @@ public sealed class Cache(string root)
     private sealed record IndexEntry(TranscriptSummary Summary,long Length,long LastWriteTicks);
     private string IndexPath(string id) => Path.ChangeExtension(FileFor(id),".meta.json");
     public static TranscriptSummary Describe(Transcript t) => new(t.Id,t.Source,t.Language,t.Text.Length,t.Created,t.Title);
+    private static bool ValidText(string? text)
+    {
+        if(string.IsNullOrWhiteSpace(text)||text.Length>MaxCharacters||text.Contains('\0'))return false;
+        try{_ = new UTF8Encoding(false,true).GetByteCount(text);return true;}
+        catch(EncoderFallbackException){return false;}
+    }
     private static Transcript? ReadRecord(string path)
     {
         FileStream stream;
@@ -30,7 +36,7 @@ public sealed class Cache(string root)
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
         var value=JsonSerializer.Deserialize<Transcript>(stream);
         return value!=null&&Video.ValidId(value.Id)&&!string.IsNullOrWhiteSpace(value.Source)&&!string.IsNullOrWhiteSpace(value.Language)
-            &&!string.IsNullOrWhiteSpace(value.Text)&&value.Text.Length<=MaxCharacters
+            &&ValidText(value.Text)
             ?value:throw new InvalidDataException("Invalid cached transcript.");
     }
     public Transcript? Read(string id)
@@ -131,8 +137,8 @@ public sealed class Cache(string root)
         lock (diskGate)
         {
             token.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || string.IsNullOrWhiteSpace(item.Text) || item.Text.Length>MaxCharacters)
-                throw new InvalidDataException("Empty or oversized transcript.");
+            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || !ValidText(item.Text))
+                throw new InvalidDataException("Empty, oversized or invalid Unicode transcript.");
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
             // Invalidate the summary before publishing a new record, including same-size rewrites.
