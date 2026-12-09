@@ -42,7 +42,7 @@ internal static class Program
         Directory.CreateDirectory(dir);
         const string id="dQw4w9WgXcQ";
         var api=DispatchProxy.Create<IPublicAPI,FakeFlow>();
-        var metadata=new PluginMetadata{ID="89d04b9f-6a67-4b13-bbca-87671394ed58",Name="YouTube Transcript",Version="0.1.0"};
+        var metadata=new PluginMetadata{ID="89d04b9f-6a67-4b13-bbca-87671394ed58",Name="YouTube Transcript",Version="0.1.1"};
         typeof(PluginMetadata).GetProperty(nameof(PluginMetadata.PluginSettingsDirectoryPath))!.SetValue(metadata,dir);
         var ctx=new PluginInitContext(metadata,api);
         var provider=new FixtureProvider();
@@ -53,6 +53,8 @@ internal static class Program
             store.Save(new Settings{TranscriptAiKey=key});
             Check(!File.ReadAllText(Path.Combine(dir,"Settings.json")).Contains("private-test-key"),"key encrypted");
             Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","key decrypted");
+            store.Save(store.Load() with {Provider="TubeTranscript.com"});
+            Check(store.Load().Provider=="TubeTranscript.com","Tube provider persisted");
             using(var plugin=new Main(()=>provider))
             {
                 await plugin.InitAsync(ctx);

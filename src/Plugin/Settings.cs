@@ -29,7 +29,7 @@ internal sealed class SettingsStore(string path)
         var value=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid settings.");
         if(new[]{value.Provider,value.LocalMode,value.TranscriptAiKey,value.YtTranscriptKey,value.LocalKey,value.LocalEndpoint,value.LocalModel,value.Extractor,value.Ffmpeg}.Any(x=>x==null))
             throw new InvalidDataException("Invalid null setting.");
-        if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
+        if(value.Provider is not ("Transcript AI" or "YTTranscript.ai" or "TubeTranscript.com" or "Local endpoint") || value.LocalMode is not ("URL-to-text" or "OpenAI audio"))
             throw new InvalidDataException("Unknown provider or local mode.");
         return value;
     }
@@ -57,12 +57,12 @@ internal sealed class SettingsPanel : ScrollViewer
             panel.Children.Add(box);return box;
         }
         Label("Default provider");
-        string[] names=["Transcript AI","YTTranscript.ai","Local endpoint"];
+        string[] names=["Transcript AI","TubeTranscript.com","YTTranscript.ai","Local endpoint"];
         var providers=new ComboBox{ItemsSource=names,SelectedItem=names.Contains(cfg.Provider)?cfg.Provider:names[0]};Theme(providers);panel.Children.Add(providers);
         Label("YouTube Transcript AI: 10 free requests per day. YTTranscript.ai: paid API key required.");
         var ai=Secret("YouTube Transcript AI key",cfg.TranscriptAiKey);
         var yt=Secret("YTTranscript.ai API key",cfg.YtTranscriptKey);
-        Label("TubeTranscript.com is not available: its web request contract has not been verified.");
+        Label("TubeTranscript.com: experimental, no API key. Uses the observed public web request. May stop working if the service changes; no fallback or automatic retries.");
         Label("Local server: connect to an existing service. No AI models are installed by this plugin.");
         string[] modes=["URL-to-text","OpenAI audio"];
         var localMode=new ComboBox{ItemsSource=modes,SelectedItem=modes.Contains(cfg.LocalMode)?cfg.LocalMode:modes[0]};

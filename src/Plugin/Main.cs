@@ -108,6 +108,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         return cfg.Provider switch{
             "Transcript AI"=>new TranscriptAi(http,Key(cfg.TranscriptAiKey)),
             "YTTranscript.ai"=>new YtTranscript(http,Key(cfg.YtTranscriptKey)),
+            "TubeTranscript.com"=>new TubeTranscript(http),
             "Local endpoint" when cfg.LocalMode=="URL-to-text"=>new LocalUrlProvider(http,LocalUrlProvider.ValidateEndpoint(cfg.LocalEndpoint),Key(cfg.LocalKey),cfg.LocalModel),
             "Local endpoint" when cfg.LocalMode=="OpenAI audio"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress),
             _=>throw new ProviderException("Select a supported provider in settings.")

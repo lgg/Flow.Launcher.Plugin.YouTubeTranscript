@@ -88,6 +88,29 @@ using var tooBig=new HttpClient(new Fixture(_=>{
     response.Content.Headers.ContentLength=ProviderHttp.MaxResponseBytes+1L;return response;
 }));
 await Reject(()=>new TranscriptAi(new ProviderHttp(tooBig),"test").GetAsync(id,default),typeof(ProviderException));
+const string tubeFixture="""{"title":"","videoID":"","userID":0,"durationSeconds":0,"status":"READY","data":{"transcripts":[{"t":"Привет 🌍","s":"0.00","e":"4.80"},{"t":"你好","s":"2.40","e":"7.50"},{"t":"Привет 🌍","s":"4.80","e":"9.50"}]},"progressPercent":0,"preparePercent":0}""";
+using var tube=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri?.AbsoluteUri=="https://yt-to-text.com/api/v1/Subtitles"&&r.Method==HttpMethod.Post,"Tube request");
+    Check(r.Headers.Authorization==null&&!r.Headers.Contains("Cookie")&&!r.Headers.Contains("Origin"),"Tube no copied credentials or origin");
+    Check(r.Headers.GetValues("x-app-version").Single()=="1"&&r.Headers.GetValues("x-source").Single()=="tubetranscript","Tube routing headers");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.EnumerateObject().Count()==1&&payload.RootElement.GetProperty("video_id").GetString()==id,"Tube request body");
+    return new(HttpStatusCode.OK){Content=new StringContent(tubeFixture,Encoding.UTF8,"application/json")};
+}));
+var tubeResult=await new TubeTranscript(new ProviderHttp(tube)).GetAsync(id,default);
+Check(tubeResult.Id==id&&tubeResult.Title==null&&tubeResult.Text=="Привет 🌍 你好 Привет 🌍","Tube observed blank metadata, overlap, full Unicode and repetitions");
+foreach(var bad in new[]{
+    tubeFixture.Replace("\"videoID\":\"\"","\"videoID\":\"jNQXAC9IVRw\""),
+    tubeFixture.Replace("\"READY\"","\"PROCESSING\""),
+    tubeFixture.Replace("\"s\":\"2.40\"","\"s\":\"-1\""),
+    tubeFixture.Replace("\"e\":\"7.50\"","\"e\":\"0\""),
+    tubeFixture.Replace("\"s\":\"4.80\"","\"s\":\"1.0\""),
+    tubeFixture.Replace("\"t\":\"你好\"","\"t\":null"),
+    "{\"status\":\"READY\",\"data\":{\"transcripts\":[]}}",
+    "{\"status\":\"READY\",\"data\":null}",
+    "<html>Denied</html>"
+})await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,bad)),typeof(ProviderException));
+await Reject(()=>Task.Run(()=>TubeTranscript.Parse(id,tubeFixture,cancelledHttp.Token)),typeof(OperationCanceledException));
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {
