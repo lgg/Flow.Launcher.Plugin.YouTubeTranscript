@@ -31,17 +31,17 @@ internal static class ThemeSupport
         window.Background=surface;window.Foreground=foreground;
     }
 
-    internal static void AttachEditorMenu(Control editor,bool password=false)
+    internal static void AttachEditorMenu(FrameworkElement scope,Control editor,bool password=false)
     {
         var menu=new ContextMenu();
         // Popup windows have a separate visual tree; bind their palette to the actual editor.
         menu.SetBinding(Control.BackgroundProperty,new System.Windows.Data.Binding("PlacementTarget.Background"){Source=menu});
         menu.SetBinding(Control.ForegroundProperty,new System.Windows.Data.Binding("PlacementTarget.Foreground"){Source=menu});
         menu.SetBinding(Control.BorderBrushProperty,new System.Windows.Data.Binding("PlacementTarget.BorderBrush"){Source=menu});
-        menu.SetResourceReference(FrameworkElement.StyleProperty,typeof(ContextMenu));
+        menu.Style=(Style)scope.FindResource(typeof(ContextMenu));
         void Add(string title,RoutedUICommand command,string gesture)
         {
-            var item=new MenuItem{Header=title,Command=command,CommandTarget=editor,InputGestureText=gesture};
+            var item=new MenuItem{Header=title,Command=command,CommandTarget=editor,InputGestureText=gesture,Style=(Style)scope.FindResource(typeof(MenuItem))};
             item.SetBinding(Control.BackgroundProperty,new System.Windows.Data.Binding(nameof(Control.Background)){Source=editor});
             item.SetBinding(Control.ForegroundProperty,new System.Windows.Data.Binding(nameof(Control.Foreground)){Source=editor});
             menu.Items.Add(item);

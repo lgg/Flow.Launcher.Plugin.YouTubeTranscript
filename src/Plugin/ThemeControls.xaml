@@ -163,7 +163,7 @@
     </Grid>
    </Border>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Color05B}"/></Trigger>
+    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{Binding Foreground,RelativeSource={RelativeSource TemplatedParent}}"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>

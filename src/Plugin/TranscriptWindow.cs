@@ -16,7 +16,8 @@ internal sealed class TranscriptWindow:Window
     private readonly CancellationTokenSource closed=new();
     private readonly Func<string,CancellationToken,Task<bool>> copy;
     private readonly string original;
-    private bool copying;
+    private bool copying,pasting;
+    private long editRevision;
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
 
@@ -44,7 +45,7 @@ internal sealed class TranscriptWindow:Window
             FontFamily=new FontFamily("Segoe UI"),FontSize=14,Padding=new Thickness(10),
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             UndoLimit=20};
-        ThemeSupport.AttachEditorMenu(Editor);
+        ThemeSupport.AttachEditorMenu(this,Editor);
         Grid.SetRow(Editor,1);grid.Children.Add(Editor);
         var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
@@ -57,10 +58,27 @@ internal sealed class TranscriptWindow:Window
         Status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=foreground,VerticalAlignment=VerticalAlignment.Center};
         footer.Children.Add(Status);Grid.SetRow(footer,2);grid.Children.Add(footer);
         Content=grid;
+        Editor.TextChanged+=(_,_)=>editRevision++;
+        Editor.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste,async(_,e)=>{e.Handled=true;await PasteText();},(_,e)=>{e.CanExecute=!pasting;e.Handled=true;}));
         Editor.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy,async(_,e)=>{e.Handled=true;await CopyText(true,false);},(_,e)=>{e.CanExecute=!copying&&Editor.SelectionLength>0;e.Handled=true;}));
         Editor.CommandBindings.Add(new CommandBinding(ApplicationCommands.Cut,async(_,e)=>{e.Handled=true;await CopyText(true,true);},(_,e)=>{e.CanExecute=!copying&&Editor.SelectionLength>0;e.Handled=true;}));
         PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;Close();}};
         Closed+=(_,_)=>closed.Cancel();
+    }
+
+    private async Task PasteText()
+    {
+        if(pasting||closed.IsCancellationRequested)return;
+        long revision=editRevision;int start=Editor.SelectionStart,length=Editor.SelectionLength;
+        pasting=true;
+        try
+        {
+            var text=await NativeTextClipboard.RunStaAsync(()=>Clipboard.GetText(TextDataFormat.UnicodeText));
+            if(!closed.IsCancellationRequested&&revision==editRevision&&start==Editor.SelectionStart&&length==Editor.SelectionLength)
+                Editor.SelectedText=text;
+        }
+        catch(Exception){if(!closed.IsCancellationRequested)Status.Text="Clipboard unavailable. Try again.";}
+        finally{pasting=false;}
     }
 
     internal async Task CopyText(bool selection,bool cut)

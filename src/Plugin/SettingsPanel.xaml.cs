@@ -29,8 +29,8 @@ internal partial class SettingsPanel : ScrollViewer
         this.save = save;
         saved = cfg;
         InitializeComponent();
-        foreach(var field in new Control[]{EditorPath,Endpoint,Model,Extractor,Ffmpeg})ThemeSupport.AttachEditorMenu(field);
-        foreach(var field in new[]{AiKey,YtKey,LocalKey})ThemeSupport.AttachEditorMenu(field,true);
+        foreach(var field in new Control[]{EditorPath,Endpoint,Model,Extractor,Ffmpeg})ThemeSupport.AttachEditorMenu(this,field);
+        foreach(var field in new[]{AiKey,YtKey,LocalKey})ThemeSupport.AttachEditorMenu(this,field,true);
         DefaultProvider.ItemsSource = Options;
         DefaultProvider.SelectedValue = cfg.Provider;
         ViewerMode.ItemsSource = new[] { "Built-in", "System default", "Custom executable" };

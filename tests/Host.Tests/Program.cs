@@ -39,6 +39,7 @@ internal static class Program
     private static async Task Run()
     {
         await ClipboardChecks.Run();
+        await ThemeChecks.Run();
         var dir=Path.Combine(Path.GetTempPath(),"yt-host-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         const string id="dQw4w9WgXcQ";
@@ -51,6 +52,10 @@ internal static class Program
         {
             var store=new SettingsStore(Path.Combine(dir,"Settings.json"));
             Check(store.Load().Provider=="TubeTranscript.com"&&store.Load().ViewerMode=="Built-in","keyless and built-in fresh-install defaults");
+            File.WriteAllText(Path.Combine(dir,"Settings.json"),"{\"Provider\":\"Transcript AI\",\"ViewerMode\":null,\"EditorPath\":null}");
+            Check(store.Load().ViewerMode=="Built-in"&&store.Load().Provider=="Transcript AI"&&store.Load().EditorPath=="","missing viewer settings preserve provider");
+            File.WriteAllText(Path.Combine(dir,"Settings.json"),"{\"ViewerMode\":\"obsolete\"}");
+            Check(store.Load().ViewerMode=="Built-in","unknown old viewer falls back");
             store.Save(new Settings{Provider="Transcript AI"});
             Check(store.Load().Provider=="Transcript AI","existing provider preserved");
             var key=SettingsStore.Protect("private-test-key");
