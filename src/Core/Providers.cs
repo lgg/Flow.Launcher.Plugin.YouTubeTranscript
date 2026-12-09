@@ -43,8 +43,8 @@ public sealed class ProviderHttp(HttpClient client)
         if (string.IsNullOrWhiteSpace(body)) throw new ProviderException("Provider returned no text.");
         return (response.StatusCode, body);
     }
-    public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
-    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && !key.Any(char.IsControl) ? key : throw new ProviderException("Configure the provider API key.");
+    public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(char.IsWhiteSpace) ? key : throw new ProviderException("Configure the provider API key.");
 }
 
 public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
@@ -54,11 +54,19 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
         _ = Video.Url(id);
         using var req = new HttpRequestMessage(HttpMethod.Get, $"https://youtube-transcript.ai/transcript/{id}.txt");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
-        var (_, body) = await http.Send(req, ct);
+        var (status, body) = await http.Send(req, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
         if (!body.StartsWith("# Transcript:", StringComparison.Ordinal)) throw new ProviderException("Unexpected transcript format.");
         var firstLine = body.Split('\n', 2)[0].TrimEnd('\r');
         var title = firstLine["# Transcript:".Length..].Trim();
-        return new(id, "YouTube Transcript AI", "auto", body, DateTimeOffset.UtcNow, title);
+        var lines = body.Split('\n');
+        var expected = "Source video: " + Video.Url(id);
+        if (!lines.Take(12).Any(line => line.TrimEnd('\r') == expected) ||
+            !lines.Any(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"^\[\d+:\d{2}(?::\d{2})?\]\s+\S")))
+            throw new ProviderException("Response has no matching video or transcript paragraphs.");
+        var languageLine=lines.Take(12).FirstOrDefault(line=>line.StartsWith("Language: ",StringComparison.Ordinal));
+        var language=languageLine?.Split('·',2)[0]["Language: ".Length..].Trim() ?? "auto";
+        return new(id, "YouTube Transcript AI", language, body, DateTimeOffset.UtcNow, title);
     }
 }
 
@@ -74,7 +82,7 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
         if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        if (!root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
             !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
             throw new ProviderException("Provider did not return a transcript.");
         var entries = data.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object &&
@@ -153,6 +161,7 @@ public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model
         if (!string.IsNullOrWhiteSpace(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
         using var form = new MultipartFormDataContent();
         var file = new StreamContent(audio);
+        file.Headers.ContentType = new MediaTypeHeaderValue("audio/mpeg");
         form.Add(file, "file", Path.GetFileName(fileName));
         form.Add(new StringContent(model), "model");
         form.Add(new StringContent("json"), "response_format");

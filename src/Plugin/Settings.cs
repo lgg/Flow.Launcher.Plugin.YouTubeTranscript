@@ -11,9 +11,9 @@ internal sealed record Settings
     public string Provider {get;init;} = "Transcript AI";
     public string TranscriptAiKey {get;init;} = "";
     public string YtTranscriptKey {get;init;} = "";
-    public string LocalMode {get;init;} = "OpenAI audio";
+    public string LocalMode {get;init;} = "URL-to-text";
     public string LocalKey {get;init;} = "";
-    public string LocalEndpoint {get;init;} = "http://127.0.0.1:8000/v1/audio/transcriptions";
+    public string LocalEndpoint {get;init;} = "http://127.0.0.1:8000/transcribe";
     public string LocalModel {get;init;} = "Systran/faster-whisper-small";
     public string Extractor {get;init;} = "";
     public string Ffmpeg {get;init;} = "";
@@ -55,13 +55,13 @@ internal sealed class SettingsPanel : ScrollViewer
         Label("YouTube Transcript AI: 10 free requests per day. YTTranscript.ai: paid API key required.");
         var ai=Secret("YouTube Transcript AI key",cfg.TranscriptAiKey);
         var yt=Secret("YTTranscript.ai API key",cfg.YtTranscriptKey);
-        Label("Tactiq: unavailable pending permission for automated access. TubeTranscript.com: no verified integration contract yet.");
+        Label("TubeTranscript.com is not available: its web request contract has not been verified.");
         Label("Local server: connect to an existing service. No AI models are installed by this plugin.");
         string[] modes=["OpenAI audio","URL-to-text"];
         var localMode=new ComboBox{ItemsSource=modes,SelectedItem=modes.Contains(cfg.LocalMode)?cfg.LocalMode:modes[0]};
         panel.Children.Add(localMode);
         var endpoint=Input("Local transcription endpoint",cfg.LocalEndpoint);
-        var model=Input("Local model ID",cfg.LocalModel);
+        var model=Input("Local model ID (optional for URL-to-text)",cfg.LocalModel);
         var key=Secret("Local API key (optional)",cfg.LocalKey);
         var extractor=Input("yt-dlp.exe absolute path (audio modes only)",cfg.Extractor);
         var ffmpeg=Input("ffmpeg.exe absolute path (audio modes only)",cfg.Ffmpeg);
@@ -76,7 +76,11 @@ internal sealed class SettingsPanel : ScrollViewer
                 if(selected=="Local endpoint")
                 {
                     if(mode=="URL-to-text")_=global::YouTubeTranscript.Core.LocalUrlProvider.ValidateEndpoint(endpoint.Text.Trim());
-                    else _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
+                    else
+                    {
+                        _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
+                        if(string.IsNullOrWhiteSpace(model.Text)||!Path.IsPathFullyQualified(extractor.Text)||!File.Exists(extractor.Text)||!Path.IsPathFullyQualified(ffmpeg.Text)||!File.Exists(ffmpeg.Text))throw new InvalidOperationException("Configure the local model ID and existing audio tools.");
+                    }
                 }
                 var updated=new Settings{Provider=selected,TranscriptAiKey=SettingsStore.Protect(ai.Password),YtTranscriptKey=SettingsStore.Protect(yt.Password),LocalMode=mode,LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
                 await save(updated);status.Text="Settings saved.";

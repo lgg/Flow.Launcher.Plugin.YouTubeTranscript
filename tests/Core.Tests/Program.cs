@@ -13,6 +13,9 @@ try{
     var cache=new Cache(dir);var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
     cache.Save(new(id,"test","ru",longText,DateTimeOffset.UtcNow));
     Check(cache.Read(id)?.Text==longText,"full Unicode roundtrip");
+    Check(cache.ReadSummary(id)?.Characters==longText.Length,"metadata index");
+    File.WriteAllText(Path.Combine(dir,id+".meta.json"),"broken");
+    Check(cache.ReadSummary(id)?.Characters==longText.Length,"corrupt index rebuilt");
     Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
     Check(cache.Read(id)?.Text==longText,"previous result preserved");
@@ -21,7 +24,9 @@ try{
         try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
     }
     Check(cache.Read(id)?.Text==longText,"cancel preserves result");
-    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")),"delete");
+    cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
+    Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,id+".txt")),"refresh invalidates metadata and export");
+    cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")) && !File.Exists(Path.Combine(dir,id+".meta.json")),"delete");
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");
@@ -35,7 +40,7 @@ var result=await new YtTranscript(new ProviderHttp(client),"test").GetAsync(id,C
 Check(result.Text=="Привет 🌍\n中文" && result.Language=="ru" && result.Title=="Example","API Unicode and metadata");
 using var ai=new HttpClient(new Fixture(r=>{
     Check(r.RequestUri?.AbsoluteUri=="https://youtube-transcript.ai/transcript/"+id+".txt","AI API URL");
-    return new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\n\n[0:00] Привет 🌍",Encoding.UTF8,"text/markdown")};
+    return new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\n\nSource video: https://www.youtube.com/watch?v="+id+"\nLanguage: ru · Duration: 0:10 · Words: 2\n\n[0:00] Привет 🌍",Encoding.UTF8,"text/markdown")};
 }));
 Check((await new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,CancellationToken.None)).Text.EndsWith("Привет 🌍"),"Markdown API");
 Check(SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions").IsLoopback,"loopback");

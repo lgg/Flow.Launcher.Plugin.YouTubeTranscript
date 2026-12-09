@@ -6,7 +6,7 @@
   <p><a href="#workflow">Workflow</a> · <a href="#providers">Providers</a> · <a href="#installation">Installation</a> · <a href="#development">Development</a></p>
 </div>
 
-> **Pre-release:** initial implementation, not yet compiled or validated in Flow Launcher. No tested installable release is available.
+> **Pre-release:** check [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) for verified builds. Provider availability and physical Windows acceptance are documented below.
 
 ## Workflow
 
@@ -23,8 +23,7 @@ The plugin is designed for native light and dark themes, background processing, 
 | YouTube Transcript AI | Free personal API key | Captions as Markdown |
 | YTTranscript.ai | Personal paid API key | Plain text captions |
 | Local endpoint | Existing URL-to-text service or OpenAI-compatible audio API | Speech recognition without a mandatory cloud service |
-| Tactiq | Not available | Automated access requires permission |
-| TubeTranscript.com | Not available | Integration contract not verified |
+| TubeTranscript.com | Not supported | No verified public request contract |
 
 Hosted URL providers and the self-hosted URL-to-text mode do not require local tools. OpenAI-compatible audio mode requires separately installed yt-dlp and FFmpeg. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
 

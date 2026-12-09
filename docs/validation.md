@@ -12,4 +12,4 @@ Initial source review identified and addressed: provider job ID validation, nati
 
 The current branch is not release-ready. No tests have been executed yet.
 
-Provider scope was narrowed to the five requested services. Verify official YTTranscript.ai request/response fixtures and the local URL-to-text contract. Tactiq and TubeTranscript.com remain unavailable until their permission/contract gates are met; do not treat them as working integrations.
+Provider scope was narrowed to four requested services. Verify official YTTranscript.ai request/response fixtures and the local URL-to-text contract. TubeTranscript.com remains unavailable until its contract is verified; do not treat it as a working integration.

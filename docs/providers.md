@@ -1,16 +1,18 @@
 # Provider scope
 
-Reviewed 2026-12-09. Only the five requested services are in scope. Free web use does not imply free or authorized programmatic access.
+Reviewed 2026-12-09. Only the four requested services are in scope. Free web use does not imply free or authorized programmatic access.
 
 | Provider | Integration | Status |
 | --- | --- | --- |
 | [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Official REST, 10 free requests/day | Implemented; live validation pending |
 | [YTTranscript.ai](https://yttranscript.ai/api-docs) | Official REST, paid API plan | Implemented from documented contract; live validation pending |
-| [Tactiq](https://tactiq.io/tools/youtube-transcript) | Web interface | Blocked: [terms](https://tactiq.io/privacy/terms) prohibit automated access without permission |
 | [TubeTranscript.com](https://tubetranscript.com/) | Web interface | Research pending: no verified stable or authorized automated contract |
 | Local / self-hosted | Existing HTTP API | Two modes implemented; live validation pending |
 
-TranscriptAPI, Supadata and Groq are out of scope. Do not silently route requests to other services. Tactiq and TubeTranscript.com are not selectable until their integration gates are met. Do not evade paywalls, quotas, CAPTCHA, access controls, or impersonate browser fingerprints. An optional web adapter may perform ordinary authorized requests once its request/response contract and permitted automation are verified; it must not rely on arbitrary scripts or guessed endpoints. Do not confuse tubetranscript.com with tubetranscript.io.
+TranscriptAPI, Supadata and Groq are out of scope. Do not silently route requests to other services. TubeTranscript.com is not selectable until its integration gates are met. Do not evade paywalls, quotas, CAPTCHA, access controls, or impersonate browser fingerprints. An optional web adapter may perform ordinary authorized requests once its request/response contract and permitted automation are verified; it must not rely on arbitrary scripts or guessed endpoints. Do not confuse tubetranscript.com with tubetranscript.io.
+
+## TubeTranscript.com investigation
+The public homepage exposes a URL input and Generate Transcript button. Its terms describe personal use; no documented API or verified network contract was found. The available web reader exposes page text, not JavaScript or the network trace, and direct network/DNS access from the build environment is unavailable. No endpoint was guessed and no browser automation or access-control bypass was attempted. The .io service is a different product. See issue #2 for the remaining integration research.
 
 ## YouTube Transcript AI
 GET https://youtube-transcript.ai/transcript/{videoId}.txt with a personal Bearer key. Full UTF-8 timestamped Markdown. Captions are required by the documented API. Repeated requests count toward quota, even if cached remotely.

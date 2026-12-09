@@ -38,17 +38,22 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
             progress("Fetching audio");
             await Run(extractor,dir,["--ignore-config","--no-playlist","--no-progress","--socket-timeout","30","--retries","2","--max-filesize","2G","-f","bestaudio","-o","audio.%(ext)s","--",url],ct);
             var file=Directory.GetFiles(dir,"audio.*").SingleOrDefault(p=>!p.EndsWith(".part",StringComparison.OrdinalIgnoreCase))??throw new ProviderException("No audio was downloaded.");
+            if(new FileInfo(file).Length>2L*1024*1024*1024)throw new ProviderException("Audio exceeds 2 GiB safety limit.");
             progress("Preparing audio chunks");
             await Run(ffmpeg,dir,["-nostdin","-hide_banner","-loglevel","error","-i",file,"-vn","-ac","1","-ar","16000","-c:a","libmp3lame","-b:a","64k","-f","segment","-segment_time","600","-reset_timestamps","1","chunk-%05d.mp3"],ct);
             var chunks=Directory.GetFiles(dir,"chunk-*.mp3").OrderBy(p=>p,StringComparer.Ordinal).ToArray();
             if(chunks.Length==0)throw new ProviderException("No audio chunks.");
             var text=new List<string>();
+            long characters=0;
             for(int i=0;i<chunks.Length;i++)
             {
                 progress($"Recognizing audio: {i+1}/{chunks.Length}");
                 if(new FileInfo(chunks[i]).Length>24_000_000)throw new ProviderException("Audio chunk exceeds upload limit.");
                 await using var audio=File.OpenRead(chunks[i]);
-                text.Add(await speech.TranscribeAsync(audio,Path.GetFileName(chunks[i]),ct));
+                var part=await speech.TranscribeAsync(audio,Path.GetFileName(chunks[i]),ct);
+                characters+=part.Length+2L;
+                if(characters>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage safety limit.");
+                text.Add(part);
             }
             return new(id,source,"auto",string.Join("\n\n",text),DateTimeOffset.UtcNow);
         }

@@ -14,7 +14,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private Cache? cache;
     private SettingsStore? store;
     private Settings settings=new();
-    private readonly ConcurrentDictionary<string,Summary> history=new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string,TranscriptSummary> history=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,string> errors=new(StringComparer.Ordinal);
     private readonly SemaphoreSlim queue=new(1,1);
@@ -23,9 +23,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private readonly HashSet<string> pendingDeletes=new(StringComparer.Ordinal);
     private readonly HttpClient client=ProviderHttp.Create();
     private int disposed;
-    private string? startupError;
+    private volatile string? startupError;
     private View? current;
-    private sealed record Summary(string Source,int Characters,DateTimeOffset Created,string? Title);
     private sealed record View(Query Query,CancellationToken Token,string? Id);
     private sealed class Job(CancellationTokenSource cancellation)
     {
@@ -44,7 +43,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 store=new SettingsStore(Path.Combine(root,"Settings.json"));
                 try{settings=store.Load();}catch(Exception ex){Log(ex);startupError="Settings could not be loaded. Open settings and save them again.";}
                 cache=new Cache(Path.Combine(root,"Transcripts"));
-                foreach(var id in cache.Ids()){try{if(cache.Read(id) is {} item)history[id]=Describe(item);}catch(Exception ex){Log(ex);errors[id]="Invalid saved entry. Delete and retry.";}}
+                foreach(var id in cache.Ids()){lifetime.Token.ThrowIfCancellationRequested();try{if(cache.ReadSummary(id) is {} item)history[id]=item;}catch(Exception ex){Log(ex);errors[id]="Invalid saved entry. Delete and retry.";}}
             },lifetime.Token);
         }
         catch(Exception ex){startupError="Could not initialize transcript storage.";Log(ex);}
@@ -53,7 +52,6 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var target=store??throw new InvalidOperationException();
         await Task.Run(()=>target.Save(value),lifetime.Token);Volatile.Write(ref settings,value);startupError=null;Publish();
     });
-    private static Summary Describe(Transcript t)=>new(t.Source,t.Text.Length,t.Created,t.Title);
     public Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -65,11 +63,14 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         if(startupError!=null)return [Row("Plugin unavailable",startupError,100)];
         if(v.Id is {} id)return VideoRows(id);
-        if(!string.IsNullOrWhiteSpace(v.Query.Search))return [Row("Enter a YouTube video URL","Watch, Shorts, youtu.be or an 11-character video ID",100)];
-        var rows=new List<Result>{Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v.Query.ActionKeyword))};
-        foreach(var pair in jobs.Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
-        foreach(var item in history.OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
-        foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value,80));
+        var filter=(v.Query.Search??"").Trim();
+        var rows=new List<Result>();
+        if(filter.Length==0)rows.Add(Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v.Query.ActionKeyword)));
+        bool Matches(string id,string? title=null)=>filter.Length==0||id.Contains(filter,StringComparison.OrdinalIgnoreCase)||(title?.Contains(filter,StringComparison.OrdinalIgnoreCase)??false);
+        foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
+        foreach(var item in history.Where(x=>Matches(x.Key,x.Value.Title)).OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
+        foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)&&Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value,80));
+        if(rows.Count==0)rows.Add(Row("No matching transcripts","Paste a YouTube video URL or search saved titles",100));
         return rows;
     }
     private Result Navigate(View view,string id,string title,string sub,int score)=>Row(title,sub,score,()=>{context.API.ChangeQuery(view.Query.ActionKeyword+" "+Video.Url(id),true);return false;});
@@ -89,7 +90,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error,125));
         var cfg=Volatile.Read(ref settings);
-        rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg)));
+        rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,found)));
         if(found)rows.Add(Row("Open transcript file","Open a local UTF-8 text file",80,()=>Open(id)));
         if(found||error!=null)rows.Add(Row("Delete cached transcript","Remove the local result",50,()=>Delete(id)));
         return rows;
@@ -106,11 +107,11 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             _=>throw new ProviderException("Select a supported provider in settings.")
         };
     }
-    private bool Start(string id,Settings cfg)
+    private bool Start(string id,Settings cfg,bool refresh)
     {
         lock(gate)
         {
-            if(disposed!=0||cache==null||jobs.ContainsKey(id)||pendingDeletes.Contains(id))return false;
+            if(disposed!=0||cache==null||jobs.ContainsKey(id)||pendingDeletes.Contains(id)||(!refresh&&history.ContainsKey(id))||!ReferenceEquals(cfg,Volatile.Read(ref settings)))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
             var job=new Job(CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token));jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
         }
@@ -121,11 +122,11 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var token=job.Cancellation.Token;bool entered=false;bool ready=false;
         try
         {
-            await queue.WaitAsync(token);entered=true;job.Cancellation.CancelAfter(TimeSpan.FromHours(2));
+            await queue.WaitAsync(token);entered=true;job.Cancellation.CancelAfter(cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):TimeSpan.FromMinutes(2));
             job.State="Requesting "+cfg.Provider;Publish();
             var transcript=await Provider(cfg,s=>{job.State=s;Publish();}).GetAsync(id,token);
             token.ThrowIfCancellationRequested();
-            cache!.Save(transcript,token);history[id]=Describe(transcript);ready=true;
+            cache!.Save(transcript,token);history[id]=Cache.Describe(transcript);ready=true;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]="Cancelled or timed out. You can retry.";}
         catch(Exception ex){errors[id]=ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.";Log(ex);}
@@ -135,8 +136,10 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             if(entered)queue.Release();Publish();if(ready)Notice("Transcript ready","Open yt to copy the saved result.");
         }
     }
+    private long copySerial;
     private bool Copy(string id)
     {
+        var serial=Interlocked.Increment(ref copySerial);
         _=Task.Run(async()=>{
             try
             {
@@ -144,7 +147,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 for(int attempt=0;;attempt++)
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
-                    try{await Application.Current.Dispatcher.InvokeAsync(()=>Clipboard.SetText(text,TextDataFormat.UnicodeText));break;}
+                    if(serial!=Volatile.Read(ref copySerial))return;
+                    try{var copied=await Application.Current.Dispatcher.InvokeAsync(()=>{if(serial!=Volatile.Read(ref copySerial)||lifetime.IsCancellationRequested)return false;Clipboard.SetText(text,TextDataFormat.UnicodeText);return true;});if(!copied)return;break;}
                     catch(System.Runtime.InteropServices.ExternalException) when(attempt<5){await Task.Delay(100*(attempt+1),lifetime.Token);}
                 }
                 Notice("Transcript copied",$"{text.Length:N0} characters copied in full.");
@@ -171,9 +175,25 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private void Publish()
     {
         var v=Volatile.Read(ref current);if(v==null||v.Token.IsCancellationRequested||Volatile.Read(ref disposed)!=0)return;
-        try{var rows=Build(v);if(ReferenceEquals(v,Volatile.Read(ref current))&&!v.Token.IsCancellationRequested)ResultsUpdated?.Invoke(this,new ResultUpdatedEventArgs{Query=v.Query,Token=v.Token,Results=rows});}catch(Exception ex){Log(ex);}
+        try
+        {
+            var dispatcher=Application.Current?.Dispatcher;
+            if(dispatcher==null||dispatcher.HasShutdownStarted)return;
+            _=dispatcher.InvokeAsync(()=>{
+                try{if(ReferenceEquals(v,Volatile.Read(ref current))&&!v.Token.IsCancellationRequested&&Volatile.Read(ref disposed)==0)
+                    ResultsUpdated?.Invoke(this,new ResultUpdatedEventArgs{Query=v.Query,Token=v.Token,Results=Build(v)});}
+                catch(Exception ex){Log(ex);}
+            });
+        }
+        catch(Exception ex){Log(ex);}
     }
-    private void Notice(string title,string detail){if(Volatile.Read(ref disposed)!=0)return;try{context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}}
+    private void Notice(string title,string detail)
+    {
+        if(Volatile.Read(ref disposed)!=0)return;
+        try{var dispatcher=Application.Current?.Dispatcher;if(dispatcher!=null&&!dispatcher.HasShutdownStarted)
+            _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0)context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
+        catch(Exception ex){Log(ex);}
+    }
     private void Log(Exception ex){try{context.API.LogWarn(nameof(Main),ex.GetType().Name);}catch(Exception){Trace.TraceWarning(ex.GetType().Name);}}
     public void Dispose(){lock(gate){if(Interlocked.Exchange(ref disposed,1)!=0)return;Volatile.Write(ref current,null);lifetime.Cancel();client.Dispose();}}
 }
