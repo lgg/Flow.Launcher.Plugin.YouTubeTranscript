@@ -100,11 +100,9 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         string Key(string value)=>SettingsStore.Unprotect(value);
         return cfg.Provider switch{
             "Transcript AI"=>new TranscriptAi(http,Key(cfg.TranscriptAiKey)),
-            "TranscriptAPI"=>new TranscriptApi(http,Key(cfg.TranscriptApiKey)),
-            "Supadata captions"=>new Supadata(http,Key(cfg.SupadataKey)),
-            "Supadata speech"=>new Supadata(http,Key(cfg.SupadataKey),true),
-            "Groq"=>new AudioVideoProvider(new SpeechEndpoint(http,new Uri("https://api.groq.com/openai/v1/audio/transcriptions"),"whisper-large-v3-turbo",ProviderHttp.RequireKey(Key(cfg.GroqKey))),cfg.Extractor,cfg.Ffmpeg,"Groq Whisper",progress),
-            "Local endpoint"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress),
+            "YTTranscript.ai"=>new YtTranscript(http,Key(cfg.YtTranscriptKey)),
+            "Local endpoint" when cfg.LocalMode=="URL-to-text"=>new LocalUrlProvider(http,LocalUrlProvider.ValidateEndpoint(cfg.LocalEndpoint),Key(cfg.LocalKey),cfg.LocalModel),
+            "Local endpoint" when cfg.LocalMode=="OpenAI audio"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress),
             _=>throw new ProviderException("Select a supported provider in settings.")
         };
     }

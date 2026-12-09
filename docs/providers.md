@@ -1,20 +1,37 @@
-# Provider evaluation
+# Provider scope
 
-Reviewed 2026-12-09; quotas are vendor statements, not guaranteed runtime availability.
+Reviewed 2026-12-09. Only the five requested services are in scope. Free web use does not imply free or authorized programmatic access.
 
-| Provider | API allowance | Capability | Integration |
-| --- | --- | --- | --- |
-| [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | 10 requests/day | Existing captions | Bearer key, GET /transcript/{id}.txt |
-| [TranscriptAPI](https://transcriptapi.com/docs/api/) | 100 one-time credits | Existing captions | Bearer key, JSON text field |
-| [Supadata](https://docs.supadata.ai/get-transcript) | 100 credits/month | Captions; generated speech where plan permits | x-api-key, JSON, 202 job polling |
-| [Groq](https://console.groq.com/docs/speech-to-text) | Free account rate limits, 25 MB per audio upload | Speech recognition | OpenAI-compatible multipart |
-| [Speaches](https://speaches.ai/usage/speech-to-text/) or existing compatible server | User-hosted | Speech recognition | Configurable /v1/audio/transcriptions endpoint |
-| [YouTube Transcript IO](https://www.youtube-transcript.io/api) | Free web allowance; API paid | Captions | Basic token; not first choice |
-| Tactiq, TubeTranscript, YTTranscript.AI | Free web tools | Varies | No documented public API verified; not supported by scraping |
+| Provider | Integration | Status |
+| --- | --- | --- |
+| [YouTube Transcript AI](https://youtube-transcript.ai/youtube-transcript-api) | Official REST, 10 free requests/day | Implemented; live validation pending |
+| [YTTranscript.ai](https://yttranscript.ai/api-docs) | Official REST, paid API plan | Implemented from documented contract; live validation pending |
+| [Tactiq](https://tactiq.io/tools/youtube-transcript) | Web interface | Blocked: [terms](https://tactiq.io/privacy/terms) prohibit automated access without permission |
+| [TubeTranscript.com](https://tubetranscript.com/) | Web interface | Research pending: no verified stable or authorized automated contract |
+| Local / self-hosted | Existing HTTP API | Two modes implemented; live validation pending |
 
-Supadata native costs one credit, generated speech costs two per minute; confirm actual plan eligibility before enabling generation. Polling is free. Do not automatically start generation or cross-provider uploads. TranscriptAI returns timestamped Markdown; keep original text or offer an explicit clean-copy transformation. Provider selection and fallback are user-controlled. No API credentials committed, no proxy of our own required.
+TranscriptAPI, Supadata and Groq are out of scope. Do not silently route requests to other services. Tactiq and TubeTranscript.com are not selectable until their integration gates are met. Do not evade paywalls, quotas, CAPTCHA, access controls, or impersonate browser fingerprints. An optional web adapter may perform ordinary authorized requests once its request/response contract and permitted automation are verified; it must not rely on arbitrary scripts or guessed endpoints. Do not confuse tubetranscript.com with tubetranscript.io.
 
-Local mode connects to an already-running endpoint; never installs or downloads a model. An audio-based endpoint needs audio bytes, not a YouTube URL. Use a user-configured trusted audio extractor for authorized public videos or a separately hosted URL-to-text service. No shell command interpolation or implicit installation. Prefer loopback HTTP; non-loopback HTTPS only. Local URL, model ID, optional token and connection test are settings. No hidden fallback to cloud.
+## YouTube Transcript AI
+GET https://youtube-transcript.ai/transcript/{videoId}.txt with a personal Bearer key. Full UTF-8 timestamped Markdown. Captions are required by the documented API. Repeated requests count toward quota, even if cached remotely.
+
+## YTTranscript.ai
+POST https://yttranscript.ai/api/v1/transcripts with a personal Bearer key and JSON {"ids":["dQw4w9WgXcQ"]}. Response: success, data array, matching videoId, title, lang, transcript array of text/offset/duration. No key is shipped with the plugin. Free web access does not include API access. Vendor advises server-side key handling; keep personal keys local and do not embed them in distributed code or browser scripts.
+
+## Local / self-hosted
+No model, server, GPU runtime, or AI dependency is installed or launched by the plugin.
+
+### URL-to-text (recommended for a self-hosted gateway)
+Configure the exact endpoint, e.g. http://127.0.0.1:8000/transcribe, optional Bearer token and optional model ID. This is our client contract for a user-operated service, not a standardized Whisper endpoint.
+
+Request: POST JSON {"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","videoId":"dQw4w9WgXcQ","model":"optional-model"}
+Response: HTTP 200 JSON {"videoId":"dQw4w9WgXcQ","text":"Full transcript","language":"en","title":"Optional title"}
+The server handles audio retrieval and recognition. The plugin does not ship a gateway server. Only a completed response is supported by this initial contract.
+
+### OpenAI-compatible audio
+Configure an existing endpoint ending in /audio/transcriptions, model ID, optional key and trusted user-installed yt-dlp and FFmpeg executable paths. The plugin fetches and segments audio, submits multipart requests, and joins the returned text. No automatic installation. Use URL-to-text if no local audio tooling is desired.
+
+Loopback HTTP or HTTPS only, no redirects, no secrets in logs. No hidden fallback.
 
 ## Acceptance
-Mock HTTP response tests must cover Unicode, response limits, quota errors, absent captions, asynchronous jobs, cancellation, redirects, malformed payloads and endpoint validation. Live smoke tests require user-provided keys; CI must not spend credits.
+Mock HTTP tests: exact request, ID matching, Unicode, quota, cancellation, limits, malformed payloads and endpoint validation. Live smoke tests use personal keys and authorized content; CI must not spend credits. Web adapters require permission where applicable, a verified contract and regression fixtures before enabling.

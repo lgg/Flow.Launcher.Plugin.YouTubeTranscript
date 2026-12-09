@@ -21,12 +21,12 @@ The plugin is designed for native light and dark themes, background processing, 
 | Provider | Setup | Capability |
 | --- | --- | --- |
 | YouTube Transcript AI | Free personal API key | Captions as Markdown |
-| TranscriptAPI | Personal API key | Plain text captions |
-| Supadata | Personal API key | Captions or explicit AI generation |
-| Groq | Personal API key, trusted yt-dlp and FFmpeg executables | Audio recognition |
-| Local endpoint | Existing OpenAI-compatible server, trusted yt-dlp and FFmpeg executables | Audio recognition without a mandatory cloud service |
+| YTTranscript.ai | Personal paid API key | Plain text captions |
+| Local endpoint | Existing URL-to-text service or OpenAI-compatible audio API | Speech recognition without a mandatory cloud service |
+| Tactiq | Not available | Automated access requires permission |
+| TubeTranscript.com | Not available | Integration contract not verified |
 
-Hosted URL providers do not require local tools. Audio modes send audio rather than the YouTube URL. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
+Hosted URL providers and the self-hosted URL-to-text mode do not require local tools. OpenAI-compatible audio mode requires separately installed yt-dlp and FFmpeg. The plugin does not install any model or run its own speech server. Provider quotas and terms may change; see [provider evaluation](docs/providers.md).
 
 Configure the selected provider in **Flow Launcher Settings → Plugins → YouTube Transcript**. Keys are protected for the current Windows user using DPAPI. No automatic provider fallback is enabled.
 

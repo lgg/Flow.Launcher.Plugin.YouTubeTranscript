@@ -25,15 +25,34 @@ try{
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");
-    Check(r.RequestUri?.Host=="transcriptapi.com","fixed host");
-    return new(HttpStatusCode.OK){Content=new StringContent("{\"transcript\":\"Привет 🌍\",\"language\":\"ru\"}",Encoding.UTF8,"application/json")};
+    Check(r.RequestUri?.AbsoluteUri=="https://yttranscript.ai/api/v1/transcripts","fixed endpoint");
+    Check(r.Method==HttpMethod.Post,"POST method");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.GetProperty("ids")[0].GetString()==id,"exact video ID");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"data\":[{\"videoId\":\""+id+"\",\"lang\":\"ru\",\"title\":\"Example\",\"transcript\":[{\"text\":\"Привет 🌍\"},{\"text\":\"中文\"}]}]}",Encoding.UTF8,"application/json")};
 }));
-var result=await new TranscriptApi(new ProviderHttp(client),"test").GetAsync(id,CancellationToken.None);
-Check(result.Text=="Привет 🌍","API Unicode");
+var result=await new YtTranscript(new ProviderHttp(client),"test").GetAsync(id,CancellationToken.None);
+Check(result.Text=="Привет 🌍\n中文" && result.Language=="ru" && result.Title=="Example","API Unicode and metadata");
+using var ai=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri?.AbsoluteUri=="https://youtube-transcript.ai/transcript/"+id+".txt","AI API URL");
+    return new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\n\n[0:00] Привет 🌍",Encoding.UTF8,"text/markdown")};
+}));
+Check((await new TranscriptAi(new ProviderHttp(ai),"test").GetAsync(id,CancellationToken.None)).Text.EndsWith("Привет 🌍"),"Markdown API");
 Check(SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions").IsLoopback,"loopback");
 try{SpeechEndpoint.ValidateEndpoint("http://example.com/v1/audio/transcriptions");throw new Exception("insecure endpoint accepted");}catch(ProviderException){}
+var localUri=LocalUrlProvider.ValidateEndpoint("http://127.0.0.1:8000/transcribe");
+using var local=new HttpClient(new Fixture(r=>{
+    Check(r.RequestUri==localUri && r.Method==HttpMethod.Post && r.Headers.Authorization==null,"local endpoint");
+    using var payload=System.Text.Json.JsonDocument.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+    Check(payload.RootElement.GetProperty("url").GetString()==Video.Url(id),"local canonical URL");
+    return new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\""+id+"\",\"text\":\"Привет 🌍\",\"language\":\"ru\"}",Encoding.UTF8,"application/json")};
+}));
+Check((await new LocalUrlProvider(new ProviderHttp(local),localUri,null,null).GetAsync(id,CancellationToken.None)).Text=="Привет 🌍","local URL API");
+using var mismatch=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"videoId\":\"jNQXAC9IVRw\",\"text\":\"wrong\"}")}));
+try{await new LocalUrlProvider(new ProviderHttp(mismatch),localUri,null,null).GetAsync(id,CancellationToken.None);throw new Exception("wrong video accepted");}catch(ProviderException){}
+try{LocalUrlProvider.ValidateEndpoint("http://example.com/transcribe");throw new Exception("insecure local URL accepted");}catch(ProviderException){}
 using var limited=new HttpClient(new Fixture(_=>new(HttpStatusCode.TooManyRequests)));
-try{await new TranscriptApi(new ProviderHttp(limited),"test").GetAsync(id,CancellationToken.None);throw new Exception("quota accepted");}catch(ProviderException){}
+try{await new YtTranscript(new ProviderHttp(limited),"test").GetAsync(id,CancellationToken.None);throw new Exception("quota accepted");}catch(ProviderException){}
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

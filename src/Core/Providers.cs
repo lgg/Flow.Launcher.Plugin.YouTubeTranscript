@@ -62,57 +62,76 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
     }
 }
 
-public sealed class TranscriptApi(ProviderHttp http, string key) : IVideoProvider
+public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
 {
     public async Task<Transcript> GetAsync(string id, CancellationToken ct)
     {
         _ = Video.Url(id);
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://transcriptapi.com/api/v2/youtube/transcript?video_url={id}&format=text&include_timestamp=false");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://yttranscript.ai/api/v1/transcripts");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
-        var (_, body) = await http.Send(req, ct);
+        req.Content = new StringContent(JsonSerializer.Serialize(new { ids = new[] { id } }), Encoding.UTF8, "application/json");
+        var (status, body) = await http.Send(req, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        var text = root.GetProperty("transcript").GetString();
-        if (string.IsNullOrWhiteSpace(text)) throw new ProviderException("No transcript available.");
-        var language = root.TryGetProperty("language", out var lang) && lang.ValueKind == JsonValueKind.String ? lang.GetString() ?? "auto" : "auto";
-        return new(id, "TranscriptAPI", language, text, DateTimeOffset.UtcNow);
+        if (!root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            throw new ProviderException("Provider did not return a transcript.");
+        var entries = data.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object &&
+            x.TryGetProperty("videoId", out var value) && value.ValueKind == JsonValueKind.String &&
+            value.GetString() == id).ToArray();
+        if (entries.Length != 1) throw new ProviderException("No matching transcript available.");
+        var entry = entries[0];
+        if (!entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
+            throw new ProviderException("No transcript segments available.");
+        var lines = new List<string>();
+        foreach (var segment in segments.EnumerateArray())
+        {
+            if (segment.ValueKind != JsonValueKind.Object || !segment.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
+                throw new ProviderException("Invalid transcript segment.");
+            lines.Add(text.GetString()!);
+        }
+        var complete = string.Join("\n", lines);
+        if (string.IsNullOrWhiteSpace(complete)) throw new ProviderException("No transcript available.");
+        return new(id, "YTTranscript.ai", ReadString(entry,"lang") ?? "auto", complete, DateTimeOffset.UtcNow, ReadString(entry,"title"));
     }
+    private static string? ReadString(JsonElement item,string name) =>
+        item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
 
-public sealed class Supadata(ProviderHttp http, string key, bool generate = false) : IVideoProvider
+// This is the plugin's documented contract for a user-operated URL-to-text service,
+// not an undocumented endpoint of any third-party site.
+public sealed class LocalUrlProvider(ProviderHttp http, Uri endpoint, string? key, string? model) : IVideoProvider
 {
+    public static Uri ValidateEndpoint(string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new ProviderException("Use an HTTPS URL or an HTTP loopback endpoint, without credentials or query parameters.");
+        return uri;
+    }
     public async Task<Transcript> GetAsync(string id, CancellationToken ct)
     {
-        var mode = generate ? "generate" : "native";
-        var url = "https://api.supadata.ai/v1/transcript?text=true&mode=" + mode + "&url=" + Uri.EscapeDataString(Video.Url(id));
-        async Task<(HttpStatusCode Status, string Body)> Get(string endpoint)
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
-            req.Headers.Add("x-api-key", ProviderHttp.RequireKey(key));
-            return await http.Send(req, ct);
-        }
-        var (status, body) = await Get(url);
-        if (status == HttpStatusCode.Accepted)
-        {
-            using var started = JsonDocument.Parse(body);
-            var job = started.RootElement.GetProperty("jobId").GetString();
-            if (!Guid.TryParse(job, out _)) throw new ProviderException("Invalid remote job ID.");
-            while (true)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(3), ct);
-                (_, body) = await Get("https://api.supadata.ai/v1/transcript/" + Uri.EscapeDataString(job));
-                using var polled = JsonDocument.Parse(body);
-                var state = polled.RootElement.GetProperty("status").GetString();
-                if (state == "completed") break;
-                if (state != "queued" && state != "active") throw new ProviderException("Remote transcription failed or returned an unknown state.");
-            }
-        }
+        var url = Video.Url(id);
+        using var request = new HttpRequestMessage(HttpMethod.Post, ValidateEndpoint(endpoint.AbsoluteUri));
+        if (!string.IsNullOrWhiteSpace(key))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
+        var payload = new Dictionary<string,string> { ["url"] = url, ["videoId"] = id };
+        if (!string.IsNullOrWhiteSpace(model)) payload["model"] = model;
+        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var (status, body) = await http.Send(request, ct);
+        if (status != HttpStatusCode.OK) throw new ProviderException("The local URL service must return a completed HTTP 200 response.");
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        var text = root.GetProperty("content");
-        if (text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString())) throw new ProviderException("No transcript available.");
-        return new(id, generate ? "Supadata speech recognition" : "Supadata captions", root.GetProperty("lang").GetString() ?? "auto", text.GetString()!, DateTimeOffset.UtcNow);
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("videoId",out var returnedId) || returnedId.ValueKind != JsonValueKind.String || returnedId.GetString() != id ||
+            !root.TryGetProperty("text",out var text) || text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString()))
+            throw new ProviderException("Invalid or mismatched local transcript.");
+        return new(id, "Local URL API", ReadString(root,"language") ?? "auto", text.GetString()!, DateTimeOffset.UtcNow, ReadString(root,"title"));
     }
+    private static string? ReadString(JsonElement item,string name) =>
+        item.TryGetProperty(name,out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
 
 public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model, string? key)

@@ -10,9 +10,8 @@ internal sealed record Settings
 {
     public string Provider {get;init;} = "Transcript AI";
     public string TranscriptAiKey {get;init;} = "";
-    public string TranscriptApiKey {get;init;} = "";
-    public string SupadataKey {get;init;} = "";
-    public string GroqKey {get;init;} = "";
+    public string YtTranscriptKey {get;init;} = "";
+    public string LocalMode {get;init;} = "OpenAI audio";
     public string LocalKey {get;init;} = "";
     public string LocalEndpoint {get;init;} = "http://127.0.0.1:8000/v1/audio/transcriptions";
     public string LocalModel {get;init;} = "Systran/faster-whisper-small";
@@ -51,14 +50,16 @@ internal sealed class SettingsPanel : ScrollViewer
             panel.Children.Add(box);return box;
         }
         Label("Default provider");
-        string[] names=["Transcript AI","TranscriptAPI","Supadata captions","Supadata speech","Groq","Local endpoint"];
+        string[] names=["Transcript AI","YTTranscript.ai","Local endpoint"];
         var providers=new ComboBox{ItemsSource=names,SelectedItem=names.Contains(cfg.Provider)?cfg.Provider:names[0]};panel.Children.Add(providers);
-        Label("Hosted providers use your own key. Speech generation can consume paid credits; configure only providers you authorize.");
+        Label("YouTube Transcript AI: 10 free requests per day. YTTranscript.ai: paid API key required.");
         var ai=Secret("YouTube Transcript AI key",cfg.TranscriptAiKey);
-        var api=Secret("TranscriptAPI key",cfg.TranscriptApiKey);
-        var supa=Secret("Supadata key",cfg.SupadataKey);
-        var groq=Secret("Groq key",cfg.GroqKey);
-        Label("Connect to your existing speech server. No models are installed by this plugin.");
+        var yt=Secret("YTTranscript.ai API key",cfg.YtTranscriptKey);
+        Label("Tactiq: unavailable pending permission for automated access. TubeTranscript.com: no verified integration contract yet.");
+        Label("Local server: connect to an existing service. No AI models are installed by this plugin.");
+        string[] modes=["OpenAI audio","URL-to-text"];
+        var localMode=new ComboBox{ItemsSource=modes,SelectedItem=modes.Contains(cfg.LocalMode)?cfg.LocalMode:modes[0]};
+        panel.Children.Add(localMode);
         var endpoint=Input("Local transcription endpoint",cfg.LocalEndpoint);
         var model=Input("Local model ID",cfg.LocalModel);
         var key=Secret("Local API key (optional)",cfg.LocalKey);
@@ -70,8 +71,14 @@ internal sealed class SettingsPanel : ScrollViewer
             button.IsEnabled=false;
             try
             {
-                _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
-                var updated=new Settings{Provider=(string)providers.SelectedItem,TranscriptAiKey=SettingsStore.Protect(ai.Password),TranscriptApiKey=SettingsStore.Protect(api.Password),SupadataKey=SettingsStore.Protect(supa.Password),GroqKey=SettingsStore.Protect(groq.Password),LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
+                string selected=(string)providers.SelectedItem;
+                string mode=(string)localMode.SelectedItem;
+                if(selected=="Local endpoint")
+                {
+                    if(mode=="URL-to-text")_=global::YouTubeTranscript.Core.LocalUrlProvider.ValidateEndpoint(endpoint.Text.Trim());
+                    else _=global::YouTubeTranscript.Core.SpeechEndpoint.ValidateEndpoint(endpoint.Text.Trim());
+                }
+                var updated=new Settings{Provider=selected,TranscriptAiKey=SettingsStore.Protect(ai.Password),YtTranscriptKey=SettingsStore.Protect(yt.Password),LocalMode=mode,LocalEndpoint=endpoint.Text.Trim(),LocalModel=model.Text.Trim(),LocalKey=SettingsStore.Protect(key.Password),Extractor=extractor.Text.Trim(),Ffmpeg=ffmpeg.Text.Trim()};
                 await save(updated);status.Text="Settings saved.";
             }
             catch(Exception){status.Text="Could not save settings. Check the endpoint and local storage.";}
