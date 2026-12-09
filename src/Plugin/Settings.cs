@@ -23,8 +23,11 @@ internal sealed class SettingsStore(string path)
     internal static string Unprotect(string value) => value.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value),null,DataProtectionScope.CurrentUser));
     public Settings Load()
     {
-        if (!File.Exists(path)) return new();
-        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        FileStream stream;
+        try{stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);}
+        catch(FileNotFoundException){return new();}
+        catch(DirectoryNotFoundException){return new();}
+        using var owned=stream;
         if(stream.Length>MaxSettingsBytes)throw new InvalidDataException("Settings file too large.");
         var value=JsonSerializer.Deserialize<Settings>(stream) ?? throw new InvalidDataException("Invalid settings.");
         Validate(value);

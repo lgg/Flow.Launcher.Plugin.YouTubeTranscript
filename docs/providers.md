@@ -1,4 +1,4 @@
-# Provider scope
+# Provider setup
 
 Free web use does not imply free or authorized programmatic access.
 
@@ -28,12 +28,12 @@ Configure the exact endpoint, e.g. http://127.0.0.1:8000/transcribe, optional Be
 
 Request: POST JSON {"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","videoId":"dQw4w9WgXcQ","model":"optional-model"}
 Response: HTTP 200 JSON {"videoId":"dQw4w9WgXcQ","text":"Full transcript","language":"en","title":"Optional title"}
-The server handles audio retrieval and recognition. The plugin does not ship a gateway server. Only a completed response is supported by this initial contract.
+The server handles audio retrieval and recognition. The plugin does not ship a gateway server. Return a completed response.
 
 ### OpenAI-compatible audio
 Configure an existing endpoint ending in /audio/transcriptions, model ID, optional key and trusted user-installed yt-dlp and FFmpeg executable paths. The plugin fetches and segments audio, submits multipart requests, and joins the returned text. No automatic installation. Use URL-to-text if no local audio tooling is desired.
 
 Loopback HTTP or HTTPS only, no redirects, no secrets in logs. No hidden fallback.
 
-## Acceptance
-Mock HTTP tests: exact request, ID matching, Unicode, quota, cancellation, limits, malformed payloads and endpoint validation. Live smoke tests use personal keys and authorized content; CI must not spend credits. Web adapters require permission where applicable, a verified contract and regression fixtures before enabling.
+## Validation
+See [release validation](validation.md) for automated checks and live provider acceptance.
