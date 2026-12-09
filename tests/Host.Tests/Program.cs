@@ -38,6 +38,7 @@ internal static class Program
     }
     private static async Task Run()
     {
+        await ClipboardChecks.Run();
         var dir=Path.Combine(Path.GetTempPath(),"yt-host-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         const string id="dQw4w9WgXcQ";
@@ -171,6 +172,55 @@ internal static class Program
                 Check((await restarted.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"),"restart restores cache");
                 Check(provider.Calls==2,"cache does not fetch again");
             }
+            var otherId="jNQXAC9IVRw";
+            var copyCache=new Cache(Path.Combine(dir,"Transcripts"));
+            var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\r\n",100000));
+            copyCache.Save(new(otherId,"fixture","ru",longText,DateTimeOffset.UtcNow,"Large transcript"));
+            var uiThread=Environment.CurrentManagedThreadId;
+            var firstWrite=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowWrite=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var newestWrite=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int writes=0,concurrent=0,maxConcurrent=0;
+            bool firstTimedOut=false,oldSkipped=false;
+            using(var copyPlugin=new Main(()=>provider,(text,current,token)=>{
+                Check(Environment.CurrentManagedThreadId!=uiThread&&Thread.CurrentThread.GetApartmentState()==ApartmentState.STA,"clipboard transfer runs on separate STA worker");
+                var active=Interlocked.Increment(ref concurrent);
+                maxConcurrent=Math.Max(maxConcurrent,active);
+                try
+                {
+                    if(Interlocked.Increment(ref writes)==1)
+                    {
+                        firstWrite.TrySetResult(true);
+                        firstTimedOut=!allowWrite.Task.Wait(TimeSpan.FromSeconds(5));
+                        oldSkipped=!current();
+                        return !oldSkipped;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if(!current())return false;
+                    newestWrite.TrySetResult(text);
+                    return true;
+                }
+                finally{Interlocked.Decrement(ref concurrent);}
+            }))
+            {
+                await copyPlugin.InitAsync(ctx);
+                var firstCopy=(await copyPlugin.QueryAsync(Q(Video.Url(id)),default)).Single(x=>x.Title=="Copy full transcript");
+                var nextCopy=(await copyPlugin.QueryAsync(Q(Video.Url(otherId)),default)).Single(x=>x.Title=="Copy full transcript");
+                try
+                {
+                    firstCopy.Action(new ActionContext());
+                    await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    // The dispatcher must still execute while the first clipboard worker is blocked.
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    nextCopy.Action(new ActionContext());
+                    Check(!firstTimedOut&&Volatile.Read(ref writes)==1,"clipboard action leaves UI responsive and serializes transfers");
+                }
+                finally{allowWrite.TrySetResult(true);}
+                Check(await newestWrite.Task.WaitAsync(TimeSpan.FromSeconds(10))==longText,"latest large Unicode transcript copied in full");
+                Check(oldSkipped&&maxConcurrent==1,"superseded write skipped and workers never overlap");
+                Check(provider.Calls==2,"copy uses saved transcript without network request");
+            }
+            copyCache.Delete(otherId);
             var cancelProvider=new BlockingCancellationProvider();
             using(var cancelPlugin=new Main(()=>cancelProvider))
             {

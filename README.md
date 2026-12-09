@@ -33,7 +33,7 @@ Use `yt` alone to paste a link from the clipboard or browse saved transcripts. S
 
 - Background transcription and cancellation
 - Local cache, searchable history, refresh and deletion
-- Full Unicode clipboard text and UTF-8 TXT export
+- Background native Unicode clipboard copying and UTF-8 TXT export
 - Native light and dark themes with separate provider settings tabs
 - Multiple providers, including self-hosted speech recognition
 

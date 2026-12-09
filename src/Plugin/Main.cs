@@ -13,8 +13,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private PluginInitContext context=null!;
     private Cache? cache;
     private readonly Func<IVideoProvider>? testProvider;
+    private readonly Func<string,Func<bool>,CancellationToken,bool> writeClipboard=NativeTextClipboard.SetText;
     public Main(){}
-    internal Main(Func<IVideoProvider> provider){testProvider=provider;}
+    internal Main(Func<IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null)
+    {
+        testProvider=provider;
+        if(clipboard!=null)writeClipboard=clipboard;
+    }
     private SettingsStore? store;
     private Settings settings=new();
     private readonly ConcurrentDictionary<string,TranscriptSummary> history=new(StringComparer.Ordinal);
@@ -205,24 +210,35 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
     }
     private long copySerial;
+    private readonly SemaphoreSlim copyGate=new(1,1);
     private bool Copy(string id)
     {
         if(Volatile.Read(ref disposed)!=0)return false;
         var serial=Interlocked.Increment(ref copySerial);
+        bool IsCurrent()=>serial==Volatile.Read(ref copySerial)&&Volatile.Read(ref disposed)==0;
         _=Task.Run(async()=>{
+            bool entered=false;
             try
             {
+                await copyGate.WaitAsync(lifetime.Token);
+                entered=true;
+                if(!IsCurrent())return;
                 var text=ReadSaved(id).Text;
-                for(int attempt=0;;attempt++)
-                {
-                    lifetime.Token.ThrowIfCancellationRequested();
-                    if(serial!=Volatile.Read(ref copySerial))return;
-                    try{var copied=await Application.Current.Dispatcher.InvokeAsync(()=>{if(serial!=Volatile.Read(ref copySerial)||lifetime.IsCancellationRequested)return false;Clipboard.SetText(text,TextDataFormat.UnicodeText);return true;});if(!copied)return;break;}
-                    catch(System.Runtime.InteropServices.ExternalException) when(attempt<5){await Task.Delay(100*(attempt+1),lifetime.Token);}
-                }
-                Notice("Transcript copied",$"{text.Length:N0} characters copied in full.");
+                if(!IsCurrent())return;
+                var copied=await NativeTextClipboard.RunStaAsync(()=>writeClipboard(text,IsCurrent,lifetime.Token));
+                if(copied&&IsCurrent())Notice("Transcript copied",$"{text.Length:N0} characters copied in full.",IsCurrent);
             }
-            catch(OperationCanceledException){}catch(Exception ex){Log(ex);Notice("Copy failed","Check the saved entry or try getting the transcript again.");}
+            catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+            catch(System.Runtime.InteropServices.COMException ex) when(ex.HResult==NativeTextClipboard.CantOpen)
+            {
+                if(IsCurrent())Notice("Clipboard busy","Another application is using the clipboard. Try again.",IsCurrent);
+            }
+            catch(Exception ex)
+            {
+                Log(ex);
+                if(IsCurrent())Notice("Copy failed","Check the saved entry or try copying again.",IsCurrent);
+            }
+            finally{if(entered)copyGate.Release();}
         });return false;
     }
     private Transcript ReadSaved(string id)
@@ -285,11 +301,11 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         catch(Exception ex){Log(ex);}
     }
-    private void Notice(string title,string detail)
+    private void Notice(string title,string detail,Func<bool>? isCurrent=null)
     {
         if(Volatile.Read(ref disposed)!=0)return;
         try{var dispatcher=Application.Current?.Dispatcher;if(dispatcher!=null&&!dispatcher.HasShutdownStarted)
-            _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0)context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
+            _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0&&(isCurrent?.Invoke()??true))context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
         catch(Exception ex){Log(ex);}
     }
     private void Log(Exception ex){try{context.API.LogWarn(nameof(Main),ex.GetType().Name);}catch(Exception){Trace.TraceWarning(ex.GetType().Name);}}
