@@ -83,6 +83,18 @@ try{
     File.WriteAllText(modernPath,"{}");
     Check(cache.Read(id)?.Text=="direct recovery","direct read recovers valid legacy");
     cache.Delete(id);Check(!cache.Ids().Any(),"recovered cache deleted");
+    if(OperatingSystem.IsWindows())
+    {
+        WriteLegacy("fallback with locked destination");
+        File.WriteAllText(modernPath,"{broken");
+        using(var locked=new FileStream(modernPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            Check(cache.ReadSummary(id)?.Characters=="fallback with locked destination".Length,"locked migration reads legacy record");
+            Check(File.Exists(legacyPath)&&!File.Exists(Path.Combine(dir,Cache.FileKey(id)+".meta.json")),"failed migration does not index damaged destination");
+        }
+        Check(cache.ReadSummary(id)?.Characters=="fallback with locked destination".Length&&!File.Exists(legacyPath),"migration succeeds after unlock");
+        cache.Delete(id);
+    }
 }finally{Directory.Delete(dir,true);}
 using var client=new HttpClient(new Fixture((r)=>{
     Check(r.Headers.Authorization?.Parameter=="test","header auth");

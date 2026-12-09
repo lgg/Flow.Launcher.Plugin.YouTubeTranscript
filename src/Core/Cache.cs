@@ -119,7 +119,8 @@ public sealed class Cache(string root)
         lock(diskGate)
         {
             var path=FileFor(id);
-            if(File.Exists(path))
+            // A remaining legacy file may be the only readable record after a failed migration.
+            if(File.Exists(path)&&!File.Exists(LegacyFor(id)))
             {
                 var stat=new FileInfo(path);
                 try
@@ -137,7 +138,7 @@ public sealed class Cache(string root)
             var item=Read(id);
             if(item==null)return null;
             var result=Describe(item);
-            TryIndex(result);
+            if(!File.Exists(LegacyFor(id)))TryIndex(result);
             return result;
         }
     }
