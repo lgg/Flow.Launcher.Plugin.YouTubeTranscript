@@ -24,6 +24,7 @@ try{
         try{cache.Save(new(id,"test","ru","replacement",DateTimeOffset.UtcNow),cancelled.Token);throw new Exception("cancelled save accepted");}catch(OperationCanceledException){}
     }
     Check(cache.Read(id)?.Text==longText,"cancel preserves result");
+    Check(File.Exists(Path.Combine(dir,id+".txt")),"cancel preserves exported text");
     cache.Save(new(id,"test","ru","new text",DateTimeOffset.UtcNow));
     Check(cache.ReadSummary(id)?.Characters==8 && !File.Exists(Path.Combine(dir,id+".txt")),"refresh invalidates metadata and export");
     cache.Delete(id);Check(cache.Read(id)==null && !File.Exists(Path.Combine(dir,id+".txt")) && !File.Exists(Path.Combine(dir,id+".meta.json")),"delete");
@@ -80,6 +81,13 @@ using var speech=new HttpClient(new Fixture(r=>{
 }));
 using var sample=new MemoryStream([1,2,3]);
 Check(await new SpeechEndpoint(new ProviderHttp(speech),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"test-model",null).TranscribeAsync(sample,"audio.mp3",default)=="complete 🌍","local speech result");
+using var invalidUtf8=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new ByteArrayContent([0xff,0xfe,0xff])}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(invalidUtf8),"test").GetAsync(id,default),typeof(ProviderException));
+using var tooBig=new HttpClient(new Fixture(_=>{
+    var response=new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent([0])};
+    response.Content.Headers.ContentLength=ProviderHttp.MaxResponseBytes+1L;return response;
+}));
+await Reject(()=>new TranscriptAi(new ProviderHttp(tooBig),"test").GetAsync(id,default),typeof(ProviderException));
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

@@ -84,12 +84,18 @@ internal static class Program
                 Check(saved?.Text=="Привет 🌍","background result persisted");
                 var history=await plugin.QueryAsync(Q("Example"),default);
                 Check(history.Any(x=>x.Title=="Example"),"search saved title");
+                var refresh=(await plugin.QueryAsync(Q(Video.Url(id)),default)).Single(x=>x.Title=="Retranscribe video");
+                refresh.Action(new ActionContext());
+                await Until(async()=>provider.Calls==2&&(await plugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                refresh.Action(new ActionContext());
+                await Task.Delay(50);
+                Check(provider.Calls==2,"stale refresh cannot spend another credit");
             }
             using(var restarted=new Main(()=>provider))
             {
                 await restarted.InitAsync(ctx);
                 Check((await restarted.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Copy full transcript"),"restart restores cache");
-                Check(provider.Calls==1,"cache does not fetch again");
+                Check(provider.Calls==2,"cache does not fetch again");
             }
         }
         finally{Directory.Delete(dir,true);}

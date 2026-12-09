@@ -23,7 +23,7 @@ public sealed class Cache(string root)
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
         var value = JsonSerializer.Deserialize<Transcript>(stream);
-        return value != null && value.Id == id && !string.IsNullOrWhiteSpace(value.Text) && value.Text.Length<=MaxCharacters
+        return value != null && value.Id == id && !string.IsNullOrWhiteSpace(value.Source) && !string.IsNullOrWhiteSpace(value.Language) && !string.IsNullOrWhiteSpace(value.Text) && value.Text.Length<=MaxCharacters
             ? value : throw new InvalidDataException("Invalid cached transcript.");
     }
     public TranscriptSummary? ReadSummary(string id)
@@ -39,7 +39,7 @@ public sealed class Cache(string root)
                 if(File.Exists(idx)&&new FileInfo(idx).Length<=65536)
                 {
                     var value=JsonSerializer.Deserialize<IndexEntry>(File.ReadAllText(idx));
-                    if(value?.Summary is {} summary && summary.Id==id && summary.Characters>0 && summary.Characters<=MaxCharacters
+                    if(value?.Summary is {} summary && summary.Id==id && !string.IsNullOrWhiteSpace(summary.Source) && !string.IsNullOrWhiteSpace(summary.Language) && summary.Characters>0 && summary.Characters<=MaxCharacters
                        && value.Length==stat.Length && value.LastWriteTicks==stat.LastWriteTimeUtc.Ticks)return summary;
                 }
             }
@@ -65,24 +65,26 @@ public sealed class Cache(string root)
         lock (diskGate)
         {
             token.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Text) || item.Text.Length>MaxCharacters)
+            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || string.IsNullOrWhiteSpace(item.Text) || item.Text.Length>MaxCharacters)
                 throw new InvalidDataException("Empty or oversized transcript.");
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
-            // Invalidate derived files before committing the new authoritative record.
-            File.Delete(IndexPath(item.Id));
-            File.Delete(Path.ChangeExtension(path,".txt"));
-            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token);
+            // Stage the new record before invalidating derived files.
+            Atomic(path,stream=>JsonSerializer.Serialize(stream,item),token,()=>{
+                File.Delete(IndexPath(item.Id));
+                File.Delete(Path.ChangeExtension(path,".txt"));
+            });
             TryIndex(Describe(item));
         }
     }
-    private static void Atomic(string path,Action<FileStream> write,CancellationToken token)
+    private static void Atomic(string path,Action<FileStream> write,CancellationToken token,Action? beforeCommit=null)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { write(stream); stream.Flush(true); }
             token.ThrowIfCancellationRequested();
+            beforeCommit?.Invoke();
             File.Move(temp, path, true);
         }
         finally { File.Delete(temp); }

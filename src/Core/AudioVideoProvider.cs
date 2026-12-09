@@ -21,8 +21,9 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
         catch(OperationCanceledException)
         {
             try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}
-            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
-            await Task.WhenAll(stdout,stderr).WaitAsync(TimeSpan.FromSeconds(15));
+            catch(System.ComponentModel.Win32Exception){throw new ProviderException("Could not stop the audio tool. Check its process in Task Manager.");}
+            try{await Task.WhenAll(process.WaitForExitAsync(CancellationToken.None),stdout,stderr).WaitAsync(TimeSpan.FromSeconds(15));}
+            catch(TimeoutException){throw new ProviderException("Audio tool did not shut down after cancellation.");}
             throw;
         }
         if(process.ExitCode!=0)throw new ProviderException("Audio tool failed. Check the configured tool, video availability and disk space.");
@@ -36,7 +37,7 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
         try
         {
             progress("Fetching audio");
-            await Run(extractor,dir,["--ignore-config","--no-playlist","--no-progress","--socket-timeout","30","--retries","2","--max-filesize","2G","-f","bestaudio","-o","audio.%(ext)s","--",url],ct);
+            await Run(extractor,dir,["--ignore-config","--no-playlist","--no-progress","--match-filter","!is_live & !is_upcoming","--socket-timeout","30","--retries","2","--max-filesize","2G","-f","bestaudio","-o","audio.%(ext)s","--",url],ct);
             var file=Directory.GetFiles(dir,"audio.*").SingleOrDefault(p=>!p.EndsWith(".part",StringComparison.OrdinalIgnoreCase))??throw new ProviderException("No audio was downloaded.");
             if(new FileInfo(file).Length>2L*1024*1024*1024)throw new ProviderException("Audio exceeds 2 GiB safety limit.");
             progress("Preparing audio chunks");

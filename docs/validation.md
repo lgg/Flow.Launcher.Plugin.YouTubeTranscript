@@ -16,3 +16,6 @@ Core fixture tests and Windows host tests run before the release package is publ
 - TubeTranscript.com remains outside the installable provider list until issue #2 establishes an integration contract.
 
 No test execution is claimed until CI reports a result.
+
+## Post-release source audit
+Stale refresh actions now bind to the exact cached revision; provider results must match the requested ID; malformed cached entries are removed from the in-memory history on read failure; cancelled writes preserve exports until the commit boundary; gzip/deflate/Brotli and invalid UTF-8 handling added; settings validate credentials and local endpoint defaults; audio extraction excludes live/upcoming streams. Regression fixtures added. This audit is source-level until the new CI run succeeds. TubeTranscript request identified from HAR but response body unavailable. Do not mark the adapter complete.
