@@ -12,16 +12,29 @@ public static class HostedCatalog
     public static IReadOnlyList<string> Recommended {get;}=Array.AsReadOnly(new[]{"FreeTranscriptAPI","CleanTranscript","TubeTranscript.com","YouTubeTranscript.co","TranscriptNote","YouTuTranscript","TranscribeYouTube","YouTubeToTranscription","ScribeCue","YTTools.pro"});
     public static IReadOnlyList<string> Additional {get;}=Array.AsReadOnly(new[]{"TranscriptYouTube","TubeScribeAI","Chatzam","CopyYouTubeTranscript","DataToll","YouTube2Text"});
     public static IReadOnlyList<string> All {get;}=Array.AsReadOnly(Recommended.Concat(Additional).ToArray());
+    public static IReadOnlyList<string> Keyed {get;}=Array.AsReadOnly(new[]{"Transcript AI","YTTranscript.ai"});
+    public static IReadOnlyList<string> ChainSources {get;}=Array.AsReadOnly(All.Concat(Keyed).ToArray());
+    public static bool RequiresKey(string? name)=>name!=null&&Keyed.Contains(name);
     public static bool IsHosted(string? name)=>name!=null&&All.Contains(name);
+    public static bool IsChainSource(string? name)=>IsHosted(name)||RequiresKey(name);
+    public static string DisplayName(string name)=>name switch {
+        "Transcript AI"=>"YouTube Transcript AI (personal API key)",
+        "YTTranscript.ai"=>"YTTranscript.ai (paid API key)",
+        "DataToll" or "YouTube2Text"=>name+" (experimental)",
+        _=>name
+    };
+    public static bool MatchesSource(string name,string source)=>source==name||name=="Transcript AI"&&source=="YouTube Transcript AI";
     public static bool IsProvider(string? name)=>IsHosted(name)||name is "Transcript AI" or "YTTranscript.ai" or "Local endpoint";
     public static bool ValidTimeout(int seconds)=>seconds is 10 or 15 or 30 or 45 or 60 or 90;
-    public static bool ValidChain(IReadOnlyList<string>? chain)=>chain!=null&&chain.Count is >=1 and <=10&&chain.All(IsHosted)&&chain.Distinct(StringComparer.Ordinal).Count()==chain.Count;
+    public static bool ValidChain(IReadOnlyList<string>? chain)=>chain!=null&&chain.Count is >=1 and <=10&&chain.All(IsChainSource)&&chain.Distinct(StringComparer.Ordinal).Count()==chain.Count;
 }
 
-public sealed class ProviderChain(IReadOnlyList<string> names, int timeoutSeconds, Func<string,IVideoProvider> factory, Action<string>? progress=null):IVideoProvider
+public sealed class ProviderChain(IReadOnlyList<string> names, int timeoutSeconds, Func<string,IVideoProvider> factory, Action<string>? progress=null,Func<string,string,CancellationToken,Transcript?>? cached=null):IVideoProvider
 {
     public async Task<Transcript> GetAsync(string id,CancellationToken ct)
     {
+        _=Video.Url(id);
+        if(!HostedCatalog.ValidChain(names))throw new ProviderException("Invalid provider chain.");
         var ordered=names.ToArray();
         if(!HostedCatalog.ValidChain(ordered)||!HostedCatalog.ValidTimeout(timeoutSeconds))throw new ProviderException("Invalid provider chain.");
         var failures=new List<string>();
@@ -35,7 +48,8 @@ public sealed class ProviderChain(IReadOnlyList<string> names, int timeoutSecond
             attempt.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             try
             {
-                var result=await factory(name).GetAsync(id,attempt.Token).ConfigureAwait(false);
+                var result=cached?.Invoke(name,id,attempt.Token);
+                if(result==null)result=await factory(name).GetAsync(id,attempt.Token).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 attempt.Token.ThrowIfCancellationRequested();
                 if(result?.Id!=id||!Cache.IsValidTranscript(result))throw new ProviderException("Invalid transcript.");
@@ -89,10 +103,16 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
     public async Task<Transcript> GetAsync(string id,CancellationToken ct)
     {
         using var req=Request(name,id);
-        var (status,body)=await http.Send(req,ct,name).ConfigureAwait(false);
-        if(status!=HttpStatusCode.OK)throw Bad();
-        try{return Parse(name,id,body,ct);}
-        catch(ProviderException ex) when(ex.Reason==ProviderFailure.RateLimited){http.RecordCooldown(name,TimeSpan.FromMinutes(1));throw;}
+        var response=await http.Send(req,ct,name).ConfigureAwait(false);
+        if(response.Status!=HttpStatusCode.OK)throw Bad();
+        try{return Parse(name,id,response.Body,ct);}
+        catch(ProviderException ex) when(ex.Reason==ProviderFailure.RateLimited)
+        {
+            var delay=ex.RetryAfter??response.RetryHint??TimeSpan.FromMinutes(1);
+            if(response.RetryHint is TimeSpan header&&header>delay)delay=header;
+            http.RecordCooldown(name,delay);
+            throw new ProviderException(ex.Message,ex.Reason,delay);
+        }
     }
     private static JsonElement Field(JsonElement root,string key)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(key,out var v)?v:default;
     private static string? Str(JsonElement root,string key)=>Field(root,key).ValueKind==JsonValueKind.String?Field(root,key).GetString():null;
@@ -292,7 +312,7 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
             if(name=="CopyYouTubeTranscript")return Srt(id,body,ct);
             using var doc=ProviderJson.Parse(body,ct);
             var root=doc.RootElement;
-            if(name=="TranscribeYouTube"&&!True(root,"ok"))throw new ProviderException(Str(root,"error") switch {"NO_CAPTIONS"=>"No captions available.","RATE_LIMITED"=>"Provider rate limit reached.",_=>"Provider unavailable."},Str(root,"error")=="RATE_LIMITED"?ProviderFailure.RateLimited:ProviderFailure.Unavailable);
+            if(name=="TranscribeYouTube"&&!True(root,"ok"))throw new ProviderException(Str(root,"error") switch {"NO_CAPTIONS"=>"No captions available.","RATE_LIMITED"=>"Provider rate limit reached.",_=>"Provider unavailable."},Str(root,"error")=="RATE_LIMITED"?ProviderFailure.RateLimited:ProviderFailure.Unavailable,ProviderJson.RetryAfter(root));
             Root(root,name=="DataToll");OptionalIdentity(root,id);
             Output Out(JsonElement item,string? language)=>new(name,id,Str(item,"title"),language);
             Output output;JsonElement items;

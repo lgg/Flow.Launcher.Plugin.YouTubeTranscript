@@ -14,9 +14,10 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private Cache? cache;
     private readonly Func<string,IVideoProvider>? providerFactory;
     private readonly Func<string,Func<bool>,CancellationToken,bool> writeClipboard=NativeTextClipboard.SetText;
-    public Main(){}
+    public Main():this(ProviderHttp.Create()){}
+    internal Main(HttpClient client){this.client=client;}
     internal Main(Func<IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null):this(_=>provider(),clipboard){}
-    internal Main(Func<string,IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null)
+    internal Main(Func<string,IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null):this(ProviderHttp.Create())
     {
         providerFactory=provider;
         if(clipboard!=null)writeClipboard=clipboard;
@@ -31,7 +32,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private readonly object gate=new();
     private readonly object settingsGate=new();
     private readonly HashSet<string> pendingDeletes=new(StringComparer.Ordinal);
-    private readonly HttpClient client=ProviderHttp.Create();
+    private readonly HttpClient client;
     private int disposed;
     private volatile string? startupError;
     private volatile string? settingsError;
@@ -42,13 +43,23 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     {
         public CancellationTokenSource Cancellation {get;}=cancellation;
         public volatile string State="Queued";
+        public long StartedAt;
+        public string Description
+        {
+            get
+            {
+                long started=Volatile.Read(ref StartedAt);
+                return started==0?State:State+" · "+Stopwatch.GetElapsedTime(started).ToString(@"hh\:mm\:ss");
+            }
+        }
         public Task CancellationWork {get;private set;}=Task.CompletedTask;
-        public bool CancellationRequested {get;private set;}
+        private volatile bool cancellationRequested;
+        public bool CancellationRequested=>cancellationRequested;
         public bool Finishing {get;set;}
         public void RequestCancellation()
         {
             if(CancellationRequested||Finishing)return;
-            CancellationRequested=true;
+            cancellationRequested=true;
             State="Cancelling";
             CancellationWork=Cancellation.CancelAsync();
         }
@@ -64,7 +75,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 if(string.IsNullOrWhiteSpace(root))throw new InvalidOperationException();
                 store=new SettingsStore(Path.Combine(root,"Settings.json"));
                 try{settings=store.Load();}catch(Exception ex){Log(ex);settingsError="Settings could not be loaded. Open settings and save them again.";}
-                cache=new Cache(Path.Combine(root,"Transcripts"));
+                cache=new Cache(Path.Combine(root,"Transcripts"),LogMaintenance);
                 foreach(var id in cache.Ids()){lifetime.Token.ThrowIfCancellationRequested();try{if(cache.ReadSummary(id) is {} item)history[id]=item;}catch(Exception ex){Log(ex);errors[id]=new("Invalid saved entry. Delete and retry.");}}
             },lifetime.Token);
         }
@@ -108,8 +119,8 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,100));
         if(filter.Length==0)rows.Add(Row("Paste video link from clipboard","Use a copied YouTube URL",120,()=>Paste(v)));
         bool Matches(string id,string? title=null)=>filter.Length==0||id.Contains(filter,StringComparison.OrdinalIgnoreCase)||(title?.Contains(filter,StringComparison.OrdinalIgnoreCase)??false);
-        foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.State,110));
-        foreach(var item in history.Where(x=>Matches(x.Key,x.Value.Title)).OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source}",90));
+        foreach(var pair in jobs.Where(p=>Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Working: "+pair.Key,pair.Value.Description,110));
+        foreach(var item in history.Where(x=>Matches(x.Key,x.Value.Title)).OrderByDescending(x=>x.Value.Created).Take(100))rows.Add(Navigate(v,item.Key,item.Value.Title??item.Key,$"{item.Value.Characters:N0} characters · {item.Value.Source} · {item.Value.Language}",90));
         foreach(var pair in errors.Where(p=>!history.ContainsKey(p.Key)&&Matches(p.Key)).Take(20))rows.Add(Navigate(v,pair.Key,"Failed: "+pair.Key,pair.Value.Message,80));
         if(rows.Count==0)rows.Add(Row("No matching transcripts","Paste a YouTube video URL or search saved titles",100));
         return rows;
@@ -142,7 +153,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var rows=new List<Result>();var found=history.TryGetValue(id,out var item);
         if(found)
         {
-            var detail=$"{item!.Title??id} · {item.Characters:N0} characters · {item.Source}";
+            var detail=$"{item!.Title??id} · {item.Characters:N0} characters · {item.Source} · {item.Language}";
             rows.Add(Row(item.HasTimestamps?"Copy transcript without timestamps":"Copy full transcript",detail,150,()=>Copy(id,false)));
             if(item.HasTimestamps)rows.Add(Row("Copy transcript with timestamps",detail,149,()=>Copy(id,true)));
             rows.Add(Row(item.HasTimestamps?"Open transcript without timestamps":"Open transcript file","Open in the configured viewer",145,()=>Open(id,false)));
@@ -150,13 +161,15 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         }
         if(jobs.TryGetValue(id,out var job))
         {
-            rows.Add(Row("Transcription in progress",job.State,140));
+            rows.Add(Row("Transcription in progress",job.Description,140));
             rows.Add(Row("Cancel transcription","Keep the previous saved result",100,()=>CancelJob(id,job)));return rows;
         }
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error.Message,125));
         var cfg=Volatile.Read(ref settings);
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
         else rows.Add(Row(found?"Retranscribe video":"Get transcript",(cfg.ChainEnabled?$"Provider chain ({cfg.Chain.Length} attempts)":cfg.Provider)+" · Explicit request",110,()=>Start(id,cfg,item,error)));
+        if(found&&cfg.ChainEnabled&&settingsError==null)rows.Add(Row("Use configured chain","Reuse matching saved transcript only at its provider turn",105,()=>Start(id,cfg,item,error,false)));
+        if(error!=null&&cfg.ChainEnabled&&settingsError==null)rows.Add(Row("Edit provider chain","Open Flow Launcher settings → Plugins → YouTube Transcript",105,()=>{context.API.OpenSettingDialog();return false;}));
         if(found||error!=null)rows.Add(Row(found?"Delete cached transcript":"Clear failed attempt",found?"Remove the local result":"Remove the failed entry and any invalid local record",50,()=>Delete(id,item,error)));
         return rows;
     }
@@ -184,12 +197,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             "YTTranscript.ai"=>new YtTranscript(http,Key(cfg.YtTranscriptKey)),
             "TubeTranscript.com"=>new TubeTranscript(http),
             "Local endpoint" when cfg.LocalMode=="URL-to-text"=>new LocalUrlProvider(http,LocalUrlProvider.ValidateEndpoint(cfg.LocalEndpoint),Key(cfg.LocalKey),cfg.LocalModel),
-            "Local endpoint" when cfg.LocalMode=="OpenAI audio"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress),
+            "Local endpoint" when cfg.LocalMode=="OpenAI audio"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress,LogMaintenance),
             _ when HostedCatalog.IsHosted(cfg.Provider)=>new HostedCaptionProvider(http,cfg.Provider),
             _=>throw new ProviderException("Select a supported provider in settings.")
         };
     }
-    private bool Start(string id,Settings cfg,TranscriptSummary? expected,Failure? expectedError)
+    private bool Start(string id,Settings cfg,TranscriptSummary? expected,Failure? expectedError,bool refresh=true)
     {
         lock(gate)
         {
@@ -197,33 +210,52 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             if(!ReferenceEquals(history.TryGetValue(id,out var actual)?actual:null,expected)||
                !ReferenceEquals(errors.TryGetValue(id,out var failure)?failure:null,expectedError))return false;
             if(jobs.Count>=20){Notice("Queue full","Cancel or finish a job first.");return false;}
-            var job=new Job(new CancellationTokenSource());jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job));
+            var job=new Job(new CancellationTokenSource());jobs[id]=job;errors.TryRemove(id,out _);_ = Task.Run(()=>Work(id,cfg,job,refresh));
         }
         Publish();return false;
     }
-    private async Task Work(string id,Settings cfg,Job job)
+    private async Task Work(string id,Settings cfg,Job job,bool refresh)
     {
         var token=job.Cancellation.Token;bool entered=false;bool ready=false;
+        using var progressLifetime=CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task ticker=Task.CompletedTask;
         try
         {
             await queue.WaitAsync(token);entered=true;token.ThrowIfCancellationRequested();
+            Volatile.Write(ref job.StartedAt,Stopwatch.GetTimestamp());
+            ticker=RefreshElapsedAsync(id,progressLifetime.Token);
             void Progress(string state){lock(gate){if(job.CancellationRequested||job.Finishing)return;job.State=state;}Publish();}
             var useChain=cfg.ChainEnabled;
-            job.Cancellation.CancelAfter(useChain?TimeSpan.FromSeconds(cfg.Chain.Length*cfg.AttemptTimeoutSeconds+5):cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):HostedCatalog.IsHosted(cfg.Provider)?TimeSpan.FromSeconds(cfg.EffectiveSingleTimeout):TimeSpan.FromMinutes(2));
+            if(!useChain)job.Cancellation.CancelAfter(cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):HostedCatalog.IsHosted(cfg.Provider)?TimeSpan.FromSeconds(cfg.EffectiveSingleTimeout):TimeSpan.FromMinutes(2));
             Progress(useChain?"Starting provider chain":"Requesting "+cfg.Provider);
-            var provider=useChain?new ProviderChain(cfg.Chain,cfg.AttemptTimeoutSeconds,name=>Provider(cfg with {Provider=name},Progress),Progress):Provider(cfg,Progress);
+            Transcript? reused=null;
+            Transcript? Cached(string name,string video,CancellationToken attempt)
+            {
+                if(refresh||!history.TryGetValue(video,out var summary)||!HostedCatalog.MatchesSource(name,summary.Source))return null;
+                attempt.ThrowIfCancellationRequested();
+                try
+                {
+                    var existing=cache!.Read(video);
+                    if(existing!=null&&HostedCatalog.MatchesSource(name,existing.Source)){Progress("Using cached "+name);return reused=existing;}
+                }
+                catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException){LogMaintenance("Read matching cached transcript",ex);}
+                return null;
+            }
+            var provider=useChain?new ProviderChain(cfg.Chain,cfg.AttemptTimeoutSeconds,name=>Provider(cfg with {Provider=name},Progress),Progress,Cached):Provider(cfg,Progress);
             var transcript=await provider.GetAsync(id,token);
             token.ThrowIfCancellationRequested();
-            if(transcript.Id!=id)throw new ProviderException("Provider returned a different video.");
+            if(transcript?.Id!=id)throw new ProviderException("Provider returned a different video.");
             if(!Cache.IsValidTranscript(transcript))throw new ProviderException("Provider returned invalid or incomplete transcript data.");
-            cache!.Save(transcript,token);
-            lock(gate){history[id]=Cache.Describe(transcript);errors.TryRemove(id,out _);}
+            if(!ReferenceEquals(reused,transcript))cache!.Save(transcript!,token);
+            lock(gate){history[id]=Cache.Describe(transcript!);errors.TryRemove(id,out _);}
             ready=true;
         }
-        catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]=new("Cancelled or timed out. You can retry.");}
+        catch(OperationCanceledException) when(token.IsCancellationRequested){errors[id]=new(job.CancellationRequested?"Cancelled. You can retry.":"Timed out. You can retry.");}
         catch(Exception ex){errors[id]=new(ex is ProviderException?ex.Message:"Could not complete transcription. Check settings, connectivity and storage.");Log(ex);}
         finally
         {
+            progressLifetime.Cancel();
+            await ticker;
             Task cancellationWork;
             lock(gate){job.Finishing=true;cancellationWork=job.CancellationWork;}
             try{await cancellationWork;}
@@ -237,6 +269,19 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 if(ready)Notice("Transcript ready","Open yt to copy the saved result.");
             }
         }
+    }
+    private async Task RefreshElapsedAsync(string id,CancellationToken token)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while(await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            {
+                var view=Volatile.Read(ref current);
+                if(view!=null&&(view.Id==null||view.Id==id))Publish();
+            }
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested){}
     }
     private long copySerial;
     private readonly SemaphoreSlim copyGate=new(1,1);
@@ -384,6 +429,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             _=dispatcher.InvokeAsync(()=>{try{if(Volatile.Read(ref disposed)==0&&(isCurrent?.Invoke()??true))context.API.ShowMsg(title,detail);}catch(Exception ex){Log(ex);}});}
         catch(Exception ex){Log(ex);}
     }
+    private void LogMaintenance(string operation,Exception ex){var detail=$"{operation}: {ex.GetType().Name} (0x{ex.HResult:X8})";try{context.API.LogWarn(nameof(Main),detail);}catch(Exception){Trace.TraceWarning(detail);}}
     private void Log(Exception ex){var detail=$"{ex.GetType().Name} (0x{ex.HResult:X8})";try{context.API.LogWarn(nameof(Main),detail);}catch(Exception){Trace.TraceWarning(detail);}}
     public void Dispose()
     {

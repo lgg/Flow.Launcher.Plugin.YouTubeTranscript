@@ -27,7 +27,7 @@ For manual updates, download the ZIP from [Releases](https://github.com/lgg/Flow
 2. Type `yt` followed by a YouTube URL or video ID and select **Get transcript**
 3. Copy or open the transcript with or without timestamps when available
 
-Use `yt` alone to paste a link from the clipboard or browse saved transcripts. Search history by title or video ID. Jobs continue when the launcher is hidden; exiting Flow Launcher cancels running work.
+Use `yt` alone to paste a link from the clipboard or browse saved transcripts. Search history by title or video ID. Running jobs show the active provider, attempt number and elapsed time. The saved result shows its actual provider and language (or `auto` if unknown). After a chain failure, retry or choose **Edit provider chain** to open Flow Launcher settings. Jobs continue when the launcher is hidden; exiting Flow Launcher cancels running work.
 
 ## Features
 
@@ -52,21 +52,26 @@ The built-in viewer is the default. Change it in **General → Open transcript**
 | Local URL API | Existing URL-to-text server; optional timestamps |
 | Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg; plain text |
 
-Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. One attempt is the default. Optional fallback supports up to 20 named profiles, individually enabled providers, separate single-request and per-profile deadlines, and uses the configured order (1–10 distinct no-key providers), stops at the first successful result, and offers per-attempt timeouts of 10, 15, 30, 45, 60 or 90 seconds. No paid or local service is called by the fallback chain. Hosted endpoints can change or impose limits.
+Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. One attempt is the default. Optional fallback supports up to 20 named profiles with 1–10 distinct hosted providers, individually enabled entries, and a per-attempt timeout of 10, 15, 30, 45, 60 or 90 seconds. There is no shared chain deadline. Only the ten recommended no-key services are included by default. You can explicitly add either personal-key service (charges may apply); unavailable keys are reported as failed attempts without a network request. Local services remain single-provider only. The chain stops on the first valid result or cancellation; rate-limited services are temporarily skipped without delaying other providers. Hosted endpoints can change or impose limits.
+
+For a saved video, **Use configured chain** considers its existing transcript only when the matching provider is reached. **Retranscribe video** always bypasses the saved transcript and requests a fresh result. A failed refresh leaves the previous result intact.
 
 See [provider setup and API contracts](docs/providers.md).
 
 ## Privacy
 
-Hosted services receive the selected video ID or URL. Audio is sent only to the configured speech endpoint. API keys are encrypted with Windows DPAPI. Transcripts stay on disk until deleted.
+Each attempted hosted service receives the selected video ID or URL. A personal API key goes only to its own provider and is encrypted at rest using Windows DPAPI. YouTube2Text is an experimental public archive service; avoid sending sensitive or unlisted video IDs to services you do not trust. Audio is sent only to the configured speech endpoint. Temporary audio is deleted with bounded retries; persistent cleanup failures are reported in the Flow Launcher log. Transcripts stay on disk until deleted.
 
 ## Build from source
 
-On Windows with the .NET 9 SDK:
+On Windows with the .NET 9 SDK (9.0.200 or newer feature band):
 
 ```powershell
+python -m unittest discover -s scripts -p "test_*.py"
 dotnet build YouTubeTranscript.slnx -c Release
 dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release --no-build --no-restore
 dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release --no-build --no-restore
 dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release --no-build --no-restore -o package
 ```
+
+CI builds and tests the PR merge tree once, then publishes the same verified ZIP from master without compiling or running tests again. See [release validation](docs/validation.md).

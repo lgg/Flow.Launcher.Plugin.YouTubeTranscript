@@ -15,9 +15,10 @@ public interface IVideoProvider
     Task<Transcript> GetAsync(string id, CancellationToken token);
 }
 public enum ProviderFailure { InvalidResponse, RateLimited, Unavailable }
-public sealed class ProviderException(string message,ProviderFailure reason=ProviderFailure.InvalidResponse) : Exception(message)
+public sealed class ProviderException(string message,ProviderFailure reason=ProviderFailure.InvalidResponse,TimeSpan? retryAfter=null) : Exception(message)
 {
     public ProviderFailure Reason {get;}=reason;
+    public TimeSpan? RetryAfter {get;}=retryAfter;
 }
 
 internal static class ProviderJson
@@ -50,33 +51,64 @@ internal static class ProviderJson
         else if(value.ValueKind==JsonValueKind.Array)foreach(var child in value.EnumerateArray())Validate(child,ct);
         else if(value.ValueKind==JsonValueKind.String)_=value.GetString();
     }
+    public static TimeSpan? RetryAfter(JsonElement item)
+    {
+        if(item.ValueKind!=JsonValueKind.Object||!item.TryGetProperty("retryAfter",out var field))return null;
+        double seconds;
+        if(field.ValueKind==JsonValueKind.Number&&field.TryGetDouble(out seconds)||
+           field.ValueKind==JsonValueKind.String&&double.TryParse(field.GetString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out seconds))
+            return double.IsFinite(seconds)&&seconds>=0?TimeSpan.FromSeconds(Math.Clamp(seconds,1,7*24*3600)):null;
+        return null;
+    }
     public static bool Partial(JsonElement item)=>item.ValueKind==JsonValueKind.Object&&new[]{"partial","truncated","preview"}.Any(k=>item.TryGetProperty(k,out var v)&&v.ValueKind!=JsonValueKind.False);
     public static string Language(string? value)=>string.IsNullOrWhiteSpace(value)?"auto":value.Trim();
+}
+
+public readonly record struct ProviderHttpResponse(HttpStatusCode Status,string Body,TimeSpan? RetryHint)
+{
+    public void Deconstruct(out HttpStatusCode status,out string body){status=Status;body=Body;}
 }
 
 public sealed class ProviderHttp(HttpClient client)
 {
     public const int MaxResponseBytes = 64 * 1024 * 1024;
-    private static readonly ConditionalWeakTable<HttpClient,ConcurrentDictionary<string,DateTimeOffset>> Cooldowns=new();
-    private ConcurrentDictionary<string,DateTimeOffset> Limits=>Cooldowns.GetValue(client,_=>new());
+    private static readonly ConditionalWeakTable<HttpClient,ConcurrentDictionary<string,long>> Cooldowns=new();
+    private ConcurrentDictionary<string,long> Limits=>Cooldowns.GetValue(client,_=>new());
     public void RecordCooldown(string provider,TimeSpan duration)
     {
-        var end=DateTimeOffset.UtcNow+TimeSpan.FromSeconds(Math.Clamp(duration.TotalSeconds,1,7*24*3600));
+        var end=System.Diagnostics.Stopwatch.GetTimestamp()+(long)(Math.Clamp(duration.TotalSeconds,1,7*24*3600)*System.Diagnostics.Stopwatch.Frequency);
         Limits.AddOrUpdate(provider,end,(_,previous)=>previous>end?previous:end);
     }
-    public async Task<(HttpStatusCode Status, string Body)> Send(HttpRequestMessage request, CancellationToken ct,string? hostedProvider=null)
+    public async Task<ProviderHttpResponse> Send(HttpRequestMessage request, CancellationToken ct,string? hostedProvider=null)
     {
         ct.ThrowIfCancellationRequested();
-        if(hostedProvider!=null&&Limits.TryGetValue(hostedProvider,out var until)&&until>DateTimeOffset.UtcNow)
-            throw new ProviderException("Provider cooldown active. Retry later.",ProviderFailure.RateLimited);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        if(hostedProvider!=null&&(response.StatusCode==HttpStatusCode.TooManyRequests||response.StatusCode==HttpStatusCode.ServiceUnavailable&&response.Headers.RetryAfter!=null))
+        if(hostedProvider!=null&&Limits.TryGetValue(hostedProvider,out var until))
         {
-            var retry=response.Headers.RetryAfter;
-            var seconds=retry?.Delta?.TotalSeconds??(retry?.Date is DateTimeOffset date?(date-DateTimeOffset.UtcNow).TotalSeconds:60);
-            if(response.Headers.TryGetValues("X-RateLimit-Reset",out var resets)&&long.TryParse(resets.FirstOrDefault(),out var reset))
-                seconds=Math.Max(seconds,(double)reset-DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            RecordCooldown(hostedProvider,TimeSpan.FromSeconds(Math.Clamp(seconds,1,7*24*3600)));
+            long remaining=until-System.Diagnostics.Stopwatch.GetTimestamp();
+            if(remaining>0)throw new ProviderException("Provider cooldown active. Retry later.",ProviderFailure.RateLimited,TimeSpan.FromSeconds((double)remaining/System.Diagnostics.Stopwatch.Frequency));
+            Limits.TryRemove(new KeyValuePair<string,long>(hostedProvider,until));
+        }
+        if(hostedProvider!=null)
+        {
+            request.Version=HttpVersion.Version11;
+            request.VersionPolicy=HttpVersionPolicy.RequestVersionExact;
+            request.Headers.ConnectionClose=true;
+        }
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        var quota=response.StatusCode==HttpStatusCode.TooManyRequests;
+        var unavailable=response.StatusCode==HttpStatusCode.ServiceUnavailable&&response.Headers.RetryAfter!=null;
+        if(hostedProvider!=null&&(quota||unavailable))
+        {
+            var hint=RetryHint(response);
+            var delay=hint??TimeSpan.FromMinutes(1);
+            RecordCooldown(hostedProvider,delay);
+            if(quota)
+            {
+                var bodyDelay=await ReadQuotaDelay(response,ct).ConfigureAwait(false);
+                if(bodyDelay is TimeSpan extra&&extra>delay){delay=extra;RecordCooldown(hostedProvider,delay);}
+            }
+            ct.ThrowIfCancellationRequested();
+            throw new ProviderException(quota?"Provider rate limit reached. Retry later.":"Provider temporarily unavailable. Retry later.",quota?ProviderFailure.RateLimited:ProviderFailure.Unavailable,delay);
         }
         if (!response.IsSuccessStatusCode)
             throw new ProviderException(response.StatusCode switch {
@@ -89,7 +121,7 @@ public sealed class ProviderHttp(HttpClient client)
             },response.StatusCode==HttpStatusCode.TooManyRequests?ProviderFailure.RateLimited:ProviderFailure.Unavailable);
         if (response.StatusCode == HttpStatusCode.PartialContent)
             throw new ProviderException("No available captions.");
-        int maxBytes=hostedProvider==null?MaxResponseBytes:8*1024*1024;
+        int maxBytes=hostedProvider==null||HostedCatalog.RequiresKey(hostedProvider)?MaxResponseBytes:8*1024*1024;
         if (response.Content.Headers.ContentLength > maxBytes)
             throw new ProviderException("Response exceeds the safety limit.");
         using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -105,7 +137,42 @@ public sealed class ProviderHttp(HttpClient client)
         try{body=new UTF8Encoding(false,true).GetString(buffer.GetBuffer(),0,checked((int)buffer.Length)).TrimStart('\uFEFF');}
         catch(DecoderFallbackException){throw new ProviderException("Provider returned invalid UTF-8.");}
         if (string.IsNullOrWhiteSpace(body)) throw new ProviderException("Provider returned no text.");
-        return (response.StatusCode, body);
+        return new(response.StatusCode,body,RetryHint(response));
+    }
+    private static TimeSpan? RetryHint(HttpResponseMessage response)
+    {
+        var retry=response.Headers.RetryAfter;
+        double? seconds=retry?.Delta?.TotalSeconds??(retry?.Date is DateTimeOffset date?(date-DateTimeOffset.UtcNow).TotalSeconds:null);
+        if(response.Headers.TryGetValues("X-RateLimit-Reset",out var resets)&&long.TryParse(resets.FirstOrDefault(),out var reset))
+        {
+            var resetSeconds=(double)reset-DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            seconds=seconds.HasValue?Math.Max(seconds.Value,resetSeconds):resetSeconds;
+        }
+        return seconds is double n?TimeSpan.FromSeconds(Math.Clamp(n,1,7*24*3600)):null;
+    }
+    private static async Task<TimeSpan?> ReadQuotaDelay(HttpResponseMessage response,CancellationToken ct)
+    {
+        const int limit=8192;
+        if(response.Content.Headers.ContentLength>limit)return null;
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            using var stream=await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+            using var buffer=new MemoryStream();
+            var chunk=new byte[1024];
+            int n;
+            while((n=await stream.ReadAsync(chunk,deadline.Token).ConfigureAwait(false))!=0)
+            {
+                if(buffer.Length+n>limit)return null;
+                buffer.Write(chunk,0,n);
+            }
+            var body=new UTF8Encoding(false,true).GetString(buffer.GetBuffer(),0,(int)buffer.Length);
+            using var doc=ProviderJson.Parse(body,deadline.Token);
+            return ProviderJson.RetryAfter(doc.RootElement);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return null;}
+        catch(Exception ex) when(ex is IOException or HttpRequestException or ProviderException or DecoderFallbackException){ct.ThrowIfCancellationRequested();return null;}
     }
     public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli }) { Timeout = Timeout.InfiniteTimeSpan };
     public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && key.All(ch=>ch is >= '!' and <= '~') ? key : throw new ProviderException("Configure the provider API key.");
@@ -118,7 +185,7 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
         _ = Video.Url(id);
         using var req = new HttpRequestMessage(HttpMethod.Get, $"https://youtube-transcript.ai/transcript/{id}.txt");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ProviderHttp.RequireKey(key));
-        var (status, body) = await http.Send(req, ct);
+        var (status, body) = await http.Send(req, ct,"Transcript AI");
         if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
         if (!body.StartsWith("# Transcript:", StringComparison.Ordinal)) throw new ProviderException("Unexpected transcript format.");
         var firstLine = body.Split('\n', 2)[0].TrimEnd('\r');
@@ -254,7 +321,7 @@ public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model
         if(status!=HttpStatusCode.OK)throw new ProviderException("Speech API must return a completed HTTP 200 response.");
         using var doc = ProviderJson.Parse(body,ct);
         var root=doc.RootElement;
-        var text=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
+        var text=root.ValueKind==JsonValueKind.Object&&!ProviderJson.Partial(root)&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
         return text ?? throw new ProviderException("Speech API response has no text field.");
     }
 }
