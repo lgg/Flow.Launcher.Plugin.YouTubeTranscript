@@ -9,7 +9,23 @@
 - The master workflow never builds or runs tests. It selects a successful same-repository merged PR run with an artifact for the exact master Git tree, checks its provenance, ZIP contents and SHA-256, then publishes those exact bytes. A missing/mismatched/expired artifact fails closed. Unchanged versions do not publish; release retries only execute the publication workflow. Tags do not trigger CI.
 - Release script regression tests cover merged PR/run identity, provenance mismatch and damaged checksum. A changed merge tree must be validated in a new PR run before publication.
 
-## Manual acceptance
+## Build from source
+
+Windows with .NET 9 SDK (9.0.200 or newer feature band) and Python 3:
+
+```powershell
+python -m unittest discover -s scripts -p "test_*.py"
+dotnet build YouTubeTranscript.slnx -c Release
+dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release --no-build --no-restore
+dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release --no-build --no-restore
+dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release --no-build --no-restore -o package
+```
+
+The current Flow Launcher 2.1.4 plugin SDK targets .NET 9. Microsoft ended .NET 9 support on 2026-11-10; retain host compatibility until Flow Launcher moves to a supported runtime. ProtectedData uses the final 9.0 servicing release. GitHub Actions are pinned to reviewed stable commits, and artifact upload uses compression level zero because the release ZIP is already compressed.
+
+## Optional manual smoke checklist
+
+The maintainer tests independently and reports reproducible regressions as focused issues; no standing manual-acceptance issue is required.
 
 - Install the release in Flow Launcher on Windows 10/11; check both themes (including dropdowns, scrollbars, context menus and viewer), copy a long transcript with ClipboardPlus or another clipboard manager running, verify both formats and full pasted text, close the launcher while the viewer is open, edit/copy and reopen to verify original text, export, refresh/delete and restart
 - Test all 16 no-key services with authorized content; record availability and failures individually. Test both personal-key providers with configured keys, missing captions, and quota failures. Verify a chain with mixed keyed/keyless services, missing keys, cancellation and cache reuse versus refresh.
