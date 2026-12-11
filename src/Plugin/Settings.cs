@@ -78,6 +78,6 @@ internal sealed class SettingsStore(string path)
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes);stream.Flush(true);}File.Move(tmp,path,true);}
-        finally{File.Delete(tmp);}
+        finally{try{File.Delete(tmp);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){System.Diagnostics.Trace.TraceWarning("Delete temporary settings file: {0} (0x{1:X8})",ex.GetType().Name,ex.HResult);}}
     }
 }

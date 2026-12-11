@@ -3,9 +3,10 @@ using System.Text.Json;
 
 namespace YouTubeTranscript.Core;
 public sealed record TranscriptSummary(string Id,string Source,string Language,int Characters,DateTimeOffset Created,string? Title,bool HasTimestamps=false);
-public sealed class Cache(string root)
+public sealed class Cache(string root,Action<string,Exception>? diagnostic=null)
 {
     private readonly object diskGate = new();
+    private void Report(string operation,Exception ex)=>Maintenance.Report(diagnostic,operation,ex);
     public const int MaxCharacters = 64 * 1024 * 1024;
     private const long MaxCacheBytes = 12L * MaxCharacters + 1024 * 1024;
 
@@ -85,11 +86,11 @@ public sealed class Cache(string root)
         DeleteIfPresent(Path.ChangeExtension(path,".txt"));
         DeleteIfPresent(Path.ChangeExtension(path,".timed.txt"));
     }
-    private static void TryDeleteExport(string path)
+    private void TryDeleteExport(string path)
     {
         foreach(var extension in new[]{".txt",".timed.txt"})
             try{File.Delete(Path.ChangeExtension(path,extension));}
-            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Report("Delete derived export",ex);}
     }
     private void TryMigrate(string legacy,string id)
     {
@@ -113,7 +114,7 @@ public sealed class Cache(string root)
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
         {
-            // Migration is optional: a failed move leaves the valid source in place.
+            Report("Migrate legacy transcript",ex);
         }
     }
     public TranscriptSummary? ReadSummary(string id)
@@ -135,7 +136,7 @@ public sealed class Cache(string root)
                            && value.Length==stat.Length && value.LastWriteTicks==stat.LastWriteTimeUtc.Ticks)return summary;
                     }
                 }
-                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){Report("Read derived index",ex);}
             }
             var item=Read(id);
             if(item==null)return null;
@@ -152,7 +153,7 @@ public sealed class Cache(string root)
             if(!stat.Exists)return;
             Atomic(IndexPath(summary.Id),stream=>JsonSerializer.Serialize(stream,new IndexEntry(summary,stat.Length,stat.LastWriteTimeUtc.Ticks,2)),default);
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Report("Write derived index",ex);}
     }
     private void RemoveMatchingLegacy(string id)
     {
@@ -184,10 +185,10 @@ public sealed class Cache(string root)
             TryDeleteExport(path);
             TryIndex(Describe(item));
             // An inaccessible legacy entry cannot invalidate a committed new record.
-            try{RemoveMatchingLegacy(item.Id);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+            try{RemoveMatchingLegacy(item.Id);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Report("Remove legacy transcript",ex);}
         }
     }
-    private static void Atomic(string path,Action<FileStream> write,CancellationToken token,Action? beforeCommit=null)
+    private void Atomic(string path,Action<FileStream> write,CancellationToken token,Action? beforeCommit=null)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -198,7 +199,7 @@ public sealed class Cache(string root)
             token.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
-        finally { File.Delete(temp); }
+        finally { try{File.Delete(temp);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Report("Delete temporary cache file",ex);} }
     }
     public string Export(string id,bool timestamps=false)
     {

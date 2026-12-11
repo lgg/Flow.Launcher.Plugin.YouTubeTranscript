@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -103,6 +105,54 @@ internal static class Program
             if(Directory.Exists(Path.Combine(dir,"Transcripts")))Directory.Delete(Path.Combine(dir,"Transcripts"),true);
             profileStore.Save(initialProfileSettings);
 
+
+            var cachedProfile=new ChainProfile("keyed","Explicit keyed chain",["YTTranscript.ai","FreeTranscriptAPI","Transcript AI"],10);
+            profileStore.Save(initialProfileSettings with {ChainEnabled=true,ChainProfiles=[cachedProfile],ActiveChainId=cachedProfile.Id,YtTranscriptKey="",TranscriptAiKey=key});
+            var cachedTranscript=new Transcript(id,"YouTube Transcript AI","ru","previous caption",DateTimeOffset.UtcNow);
+            var realCache=new Cache(Path.Combine(dir,"Transcripts"));
+            realCache.Save(cachedTranscript);
+            var realRequests=new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using(var chainHttp=new HttpClient(new HostHttpFixture(request=>{
+                var domain=request.RequestUri!.Host;
+                realRequests.Enqueue(domain);
+                if(domain=="api.freetranscriptapi.com")
+                {
+                    Check(request.Headers.Authorization==null,"no key leaks to keyless provider");
+                    return new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent("missing")};
+                }
+                Check(domain=="youtube-transcript.ai"&&request.Headers.Authorization?.Parameter=="private-test-key","personal key goes only to explicit keyed provider");
+                return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\nSource video: "+Video.Url(id)+"\nLanguage: ru\n[0:00] fresh caption")};
+            })))
+            using(var actualChain=new Main(chainHttp))
+            {
+                await actualChain.InitAsync(ctx);
+                var rows=await actualChain.QueryAsync(Q(Video.Url(id)),default);
+                Check(rows.Any(x=>x.Title=="Copy full transcript"&&x.SubTitle.Contains(" · ru")),"language in saved result");
+                rows.Single(x=>x.Title=="Use configured chain").Action(new ActionContext());
+                await Until(async()=>realRequests.Count>=1&&(await actualChain.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                Check(realRequests.SequenceEqual(new[]{"api.freetranscriptapi.com"})&&realCache.Read(id)?.Text=="previous caption","missing keyed source skipped; cache used at matching turn without key request");
+                rows=await actualChain.QueryAsync(Q(Video.Url(id)),default);
+                rows.Single(x=>x.Title=="Retranscribe video").Action(new ActionContext());
+                await Until(async()=>realRequests.Count>=3&&(await actualChain.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                Check(realRequests.SequenceEqual(new[]{"api.freetranscriptapi.com","api.freetranscriptapi.com","youtube-transcript.ai"})&&realCache.Read(id)?.Text=="fresh caption","explicit refresh bypasses cache; key stays scoped to selected provider");
+            }
+            realCache.Delete(id);
+            if(Directory.Exists(Path.Combine(dir,"Transcripts")))Directory.Delete(Path.Combine(dir,"Transcripts"),true);
+            profileStore.Save(initialProfileSettings with {ChainEnabled=true,ChainProfiles=[new ChainProfile("missing","Missing keys",["YTTranscript.ai","Transcript AI"],10)],ActiveChainId="missing",YtTranscriptKey="",TranscriptAiKey=""});
+            using(var missingHttp=new HttpClient(new HostHttpFixture(_=>throw new Exception("missing key sent network request"))))
+            using(var missingChain=new Main(missingHttp))
+            {
+                await missingChain.InitAsync(ctx);
+                var rows=await missingChain.QueryAsync(Q(Video.Url(id)),default);
+                rows.Single(x=>x.Title=="Get transcript").Action(new ActionContext());
+                await Until(async()=> (await missingChain.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title=="Last attempt failed")&&(await missingChain.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                rows=await missingChain.QueryAsync(Q(Video.Url(id)),default);
+                Check(rows.Single(x=>x.Title=="Last attempt failed").SubTitle.Contains("YTTranscript.ai")&&rows.Single(x=>x.Title=="Last attempt failed").SubTitle.Contains("Transcript AI"),"failure reasons for both missing keys");
+                rows.Single(x=>x.Title=="Edit provider chain").Action(new ActionContext());
+                Check(((FakeFlow)(object)api).SettingsOpened==1,"failure opens native settings");
+            }
+            profileStore.Save(initialProfileSettings);
+
             var initialFailure=new RepeatedFailureProvider();
             using(var fresh=new Main(()=>initialFailure))
             {
@@ -136,6 +186,7 @@ internal static class Program
                 Check(panel.DefaultProvider.Items.Count==19&&panel.ChainEditor.Visibility==Visibility.Collapsed,"all providers listed; chain opt-in");
                 panel.ChainEnabled.IsChecked=true;
                 Check(panel.ChainEditor.Visibility==Visibility.Visible&&!panel.DefaultProvider.IsEnabled,"chain mode exposes editor");
+                Check(panel.ChainCandidate.Items.Count==18,"all hosted chain sources, including keyed options");
                 panel.ChainEnabled.IsChecked=false;
                 Check(panel.DefaultProvider.IsEnabled,"single mode restored");
                 Settings? chainSaved=null;
@@ -143,6 +194,11 @@ internal static class Program
                 profilePanel.ChainEnabled.IsChecked=true;
                 profilePanel.NewProfileButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 profilePanel.ProfileName.Text="My chain";
+                profilePanel.ChainList.SelectedIndex=9;
+                profilePanel.RemoveChainButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                profilePanel.ChainCandidate.SelectedValue="Transcript AI";
+                profilePanel.AddChainButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(((SettingsPanel.ChainItem)profilePanel.ChainList.Items[9]).Name=="Transcript AI","explicit keyed entry added");
                 profilePanel.AttemptTimeout.SelectedItem=15;
                 var firstItem=(SettingsPanel.ChainItem)profilePanel.ChainList.Items[0];
                 firstItem.Enabled=false;
@@ -157,7 +213,7 @@ internal static class Program
                 profilePanel.ChainEnabled.IsChecked=true;
                 profilePanel.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(()=>Task.FromResult(profilePanel.SaveButton.IsEnabled));
-                Check(chainSaved!=null&&chainSaved.ChainEnabled&&chainSaved.ChainProfiles.Length==2&&chainSaved.EffectiveSingleTimeout==60&&chainSaved.AttemptTimeoutSeconds==15&&!chainSaved.Chain.Contains("FreeTranscriptAPI"),"profile editing and separate single timeout saved");
+                Check(chainSaved!=null&&chainSaved.ChainEnabled&&chainSaved.ChainProfiles.Length==2&&chainSaved.EffectiveSingleTimeout==60&&chainSaved.AttemptTimeoutSeconds==15&&!chainSaved.Chain.Contains("FreeTranscriptAPI")&&chainSaved.Chain.Contains("Transcript AI"),"profile editing and separate single timeout saved");
                 Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
                 panel.LocalMode.SelectedItem="OpenAI audio";
                 Check(panel.AudioTools.Visibility==Visibility.Visible&&panel.Endpoint.Text.EndsWith("/audio/transcriptions"),"audio mode displays requirements");
@@ -447,11 +503,17 @@ internal static class Program
 }
 public class FakeFlow:DispatchProxy
 {
+    public int SettingsOpened;
     protected override object? Invoke(MethodInfo? method,object?[]? args)
     {
+        if(method?.Name=="OpenSettingDialog")Interlocked.Increment(ref SettingsOpened);
         if(method?.ReturnType==typeof(void))return null;
         return method?.ReturnType.IsValueType==true?Activator.CreateInstance(method.ReturnType):null;
     }
+}
+internal sealed class HostHttpFixture(Func<HttpRequestMessage,HttpResponseMessage> respond):HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(respond(request));}
 }
 internal sealed class FixtureProvider:IVideoProvider
 {

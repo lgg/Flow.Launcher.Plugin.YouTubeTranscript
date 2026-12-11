@@ -1,6 +1,6 @@
 using System.Diagnostics;
 namespace YouTubeTranscript.Core;
-public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, string ffmpeg, string source, Action<string> progress) : IVideoProvider
+public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, string ffmpeg, string source, Action<string> progress,Action<string,Exception>? diagnostic=null) : IVideoProvider
 {
     private static string TrustedExe(string path)
     {
@@ -60,6 +60,6 @@ public sealed class AudioVideoProvider(SpeechEndpoint speech, string extractor, 
             if(text.Count==0)throw new ProviderException("No speech detected.");
             return new(id,source,"auto",string.Join("\n\n",text),DateTimeOffset.UtcNow);
         }
-        finally{try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+        finally{await Maintenance.DeleteDirectoryAsync(dir,diagnostic).ConfigureAwait(false);}
     }
 }

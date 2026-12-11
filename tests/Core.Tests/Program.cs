@@ -11,7 +11,8 @@ Check(Video.Parse("https://youtube.com/watch?v="+id+"&v="+id)==null,"duplicate v
 Check(Video.Parse("https://youtube.com:444/watch?v="+id)==null,"port");
 var dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
 try{
-    var cache=new Cache(dir);
+    var maintenance=new List<string>();
+    var cache=new Cache(dir,(operation,_)=>maintenance.Add(operation));
     cache.Delete(id);
     Check(!Directory.Exists(dir)&&cache.Read(id)==null,"deleting a failed first request does not create a cache directory");
     var longText=string.Concat(Enumerable.Repeat("Привет 🌍 中文\n",300000));
@@ -20,6 +21,7 @@ try{
     Check(cache.ReadSummary(id)?.Characters==longText.Length,"metadata index");
     File.WriteAllText(Path.Combine(dir,Cache.FileKey(id)+".meta.json"),"broken");
     Check(cache.ReadSummary(id)?.Characters==longText.Length,"corrupt index rebuilt");
+    Check(maintenance.Contains("Read derived index"),"corrupt derived index is diagnosed");
     Check(File.ReadAllText(cache.Export(id))==longText,"full Unicode export");
     try{cache.Save(new(id,"test","ru","",DateTimeOffset.UtcNow));throw new Exception("accepted empty");}catch(InvalidDataException){}
     Check(cache.Read(id)?.Text==longText,"previous result preserved");
@@ -41,6 +43,7 @@ try{
         {
             cache.Save(new(id,"test","ru","updated with locked export",DateTimeOffset.UtcNow));
             Check(cache.Read(id)?.Text=="updated with locked export","locked TXT does not block authoritative refresh");
+            Check(maintenance.Contains("Delete derived export"),"locked export cleanup logged without failing successful save");
         }
         Check(File.ReadAllText(cache.Export(id))=="updated with locked export","export regenerated after unlock");
     }
@@ -217,7 +220,7 @@ try
 finally{if(Directory.Exists(variantsDir))Directory.Delete(variantsDir,true);}
 
 Check(HostedCatalog.All.Count==16&&HostedCatalog.Recommended.Count==10&&HostedCatalog.Recommended[0]=="FreeTranscriptAPI"&&HostedCatalog.All.Distinct().Count()==16,"mobile catalog priority");
-Check(!HostedCatalog.ValidChain(new[]{"FreeTranscriptAPI","FreeTranscriptAPI"})&&!HostedCatalog.ValidChain(new[]{"YTTranscript.ai"})&&!HostedCatalog.ValidChain(Array.Empty<string>()),"invalid or paid chain rejected");
+Check(!HostedCatalog.ValidChain(new[]{"FreeTranscriptAPI","FreeTranscriptAPI"})&&HostedCatalog.ValidChain(new[]{"YTTranscript.ai"})&&!HostedCatalog.ValidChain(new[]{"Local endpoint"})&&!HostedCatalog.ValidChain(Array.Empty<string>()),"duplicates, empty and local chains rejected; explicit keyed chain allowed");
 string url=Video.Url(id);
 var samples=new Dictionary<string,string>
 {
@@ -319,6 +322,136 @@ using var badMarkdown=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Conte
 var markdownResult=await new TranscriptAi(new ProviderHttp(badMarkdown),"test").GetAsync(id,default);
 Check(markdownResult.Text=="First\nSecond"&&markdownResult.TimestampedText==null,"out-of-order Markdown does not advertise timestamps");
 await Reject(()=>Task.Run(()=>ProviderHttp.RequireKey("clé")),typeof(ProviderException));
+
+
+Check(HostedCatalog.ChainSources.Count==18&&HostedCatalog.Keyed.All(x=>!HostedCatalog.Recommended.Contains(x)),"keyed sources never default");
+var allTen=HostedCatalog.Recommended.ToArray();
+var traversed=new List<string>();
+int active=0,peak=0;
+var tenth=new ProviderChain(allTen,10,name=>new DelegateProvider(async(video,token)=>{
+    traversed.Add(name);active++;peak=Math.Max(peak,active);
+    try
+    {
+        await Task.Yield();
+        if(name!=allTen[^1])throw new ProviderException("Unavailable");
+        return new Transcript(video,name,"ru","Tenth succeeded",DateTimeOffset.UtcNow);
+    }
+    finally{active--;}
+}));
+Check((await tenth.GetAsync(id,default)).Source==allTen[^1]&&traversed.SequenceEqual(allTen)&&peak==1,"tenth provider reached; no overlapping calls");
+traversed.Clear();
+var cachedResult=new Transcript(id,"YouTube Transcript AI","ru","cached text",DateTimeOffset.UtcNow);
+var cacheTurns=new List<string>();
+var withCache=new ProviderChain(new[]{"FreeTranscriptAPI","Transcript AI","CleanTranscript"},10,name=>new DelegateProvider((video,token)=>{
+    traversed.Add(name);throw new ProviderException("Unavailable");
+}),cached:(name,video,token)=>{
+    cacheTurns.Add(name);
+    return HostedCatalog.MatchesSource(name,cachedResult.Source)?cachedResult:null;
+});
+Check(ReferenceEquals(await withCache.GetAsync(id,default),cachedResult)&&cacheTurns.SequenceEqual(new[]{"FreeTranscriptAPI","Transcript AI"})&&traversed.SequenceEqual(new[]{"FreeTranscriptAPI"}),"cache only at matching provider turn; no call after cached success");
+await Reject(()=>new ProviderChain(allTen,10,_=>throw new Exception("network on invalid input")).GetAsync("invalid",default),typeof(ArgumentException));
+foreach(var status in new[]{HttpStatusCode.TooManyRequests,HttpStatusCode.OK})
+{
+    var hits=0;
+    using var clientQuota=new HttpClient(new Fixture(req=>{
+        hits++;
+        Check(req.Version==HttpVersion.Version11&&req.VersionPolicy==HttpVersionPolicy.RequestVersionExact&&req.Headers.ConnectionClose==true,"one explicit hosted HTTP/1.1 request without pooled reuse");
+        var response=new HttpResponseMessage(status){Content=new StringContent("{\"ok\":false,\"error\":\"RATE_LIMITED\",\"retryAfter\":\"180\"}")};
+        response.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+        return response;
+    }));
+    var adapter=new HostedCaptionProvider(new ProviderHttp(clientQuota),"TranscribeYouTube");
+    try{await adapter.GetAsync(id,default);throw new Exception("quota accepted");}
+    catch(ProviderException ex){Check(ex.Reason==ProviderFailure.RateLimited&&ex.RetryAfter?.TotalSeconds==180,"JSON retryAfter and header honored");}
+    try{await adapter.GetAsync(id,default);throw new Exception("cooldown ignored");}
+    catch(ProviderException ex){Check(ex.Reason==ProviderFailure.RateLimited&&ex.RetryAfter?.TotalSeconds>170,"remaining cooldown exposed");}
+    Check(hits==1,"cooldown does not issue another request");
+}
+using(var resetClient=new HttpClient(new Fixture(_=>{
+    var response=new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("{\"retryAfter\":120}")};
+    response.Headers.TryAddWithoutValidation("X-RateLimit-Reset",(DateTimeOffset.UtcNow.ToUnixTimeSeconds()+300).ToString());
+    return response;
+})))
+{
+    try{await new HostedCaptionProvider(new ProviderHttp(resetClient),"FreeTranscriptAPI").GetAsync(id,default);throw new Exception("quota accepted");}
+    catch(ProviderException ex){Check(ex.RetryAfter?.TotalSeconds>=298,"rate reset wins over shorter JSON hint");}
+}
+using(var partialSpeech=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("{\"text\":\"partial\",\"partial\":true}")})))
+using(var audio=new MemoryStream(new byte[]{1}))
+    await Reject(()=>new SpeechEndpoint(new ProviderHttp(partialSpeech),SpeechEndpoint.ValidateEndpoint("http://127.0.0.1:8000/v1/audio/transcriptions"),"model",null).TranscribeAsync(audio,"audio.mp3",default),typeof(ProviderException));
+
+
+var contracts=new Dictionary<string,(string Method,string Uri,string? Lang)>
+{
+    ["FreeTranscriptAPI"]=("GET","https://api.freetranscriptapi.com/v1/transcript?video_url="+id+"&format=json",null),
+    ["DataToll"]=("GET","https://datatoll.app/v1/extract/youtube-transcript-intel?video="+id+"&max_videos=1",null),
+    ["YouTubeToTranscription"]=("GET","https://youtubetotranscription.com/api/transcript?v="+id,null),
+    ["TranscribeYouTube"]=("POST","https://transcribeyoutube.com/api/transcript","auto"),
+    ["YouTube2Text"]=("POST","https://youtube2text.diguardia.org/api/transcript","en"),
+    ["CleanTranscript"]=("GET","https://cleantranscript.com/transcript/"+id+".txt",null),
+    ["TranscriptNote"]=("GET","https://transcriptnote.com/api/transcript?url="+Uri.EscapeDataString(url)+"&lang=",null),
+    ["YouTubeTranscript.co"]=("POST","https://yt-transcript-worker.info-3dproductlab.workers.dev/api/transcript",null),
+    ["YouTuTranscript"]=("GET","https://yoututranscript.com/transcript/"+id,null),
+    ["ScribeCue"]=("GET","https://scribecue.com/api/transcript/?v="+id,null),
+    ["Chatzam"]=("POST","https://chatzam.com/api/transcript","en"),
+    ["TubeScribeAI"]=("GET","https://tubescribeai.com/api/transcript?v="+id,null),
+    ["YTTools.pro"]=("GET","https://yttools.pro/api/youtube/transcript?v="+id,null),
+    ["TranscriptYouTube"]=("GET","https://transcriptyoutube.com/watch?v="+id,null),
+    ["CopyYouTubeTranscript"]=("GET","https://copyyoutubetranscript.com/transcript/"+id+"/download/srt/",null)
+};
+Check(contracts.Count==samples.Count,"all new request contracts specified");
+foreach(var (name,contract) in contracts)
+{
+    using var req=HostedCaptionProvider.Request(name,id);
+    Check(req.Method.Method==contract.Method&&req.RequestUri!.AbsoluteUri==contract.Uri&&!req.Headers.Contains("Cookie")&&req.Headers.Authorization==null,"exact URI, method and no credentials: "+name);
+    if(contract.Method=="POST")
+    {
+        Check(req.Content?.Headers.ContentType?.MediaType=="application/json","JSON body media type: "+name);
+        using var payload=System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync());
+        Check(payload.RootElement.GetProperty("url").GetString()==url&&payload.RootElement.EnumerateObject().Count()==(contract.Lang==null?1:2),"canonical body URL: "+name);
+        if(contract.Lang!=null)Check(payload.RootElement.GetProperty("lang").GetString()==contract.Lang,"language contract: "+name);
+    }
+    else Check(req.Content==null,"GET has no body: "+name);
+}
+traversed.Clear();
+var tenFailures=new ProviderChain(allTen,10,name=>new DelegateProvider((video,token)=>{
+    traversed.Add(name);throw new ProviderException("Unavailable");
+}));
+try{await tenFailures.GetAsync(id,default);throw new Exception("ten failures accepted");}
+catch(ProviderException ex){Check(traversed.SequenceEqual(allTen)&&allTen.All(name=>ex.Message.Contains(name+": Unavailable")),"ten failures attempted once and reported");}
+using(var unavailableClient=new HttpClient(new Fixture(req=>{
+    if(req.RequestUri!.Host=="api.freetranscriptapi.com")
+    {
+        var response=new HttpResponseMessage(HttpStatusCode.ServiceUnavailable){Content=new StringContent("unavailable")};
+        response.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+        return response;
+    }
+    return new(HttpStatusCode.OK){Content=new StringContent(samples["CleanTranscript"])};
+})))
+{
+    var providerHttp=new ProviderHttp(unavailableClient);
+    var fallback=new ProviderChain(new[]{"FreeTranscriptAPI","CleanTranscript"},10,name=>new HostedCaptionProvider(providerHttp,name));
+    Check((await fallback.GetAsync(id,default)).Source=="CleanTranscript","503 cooldown does not block next source");
+}
+
+var cleanupDir=Path.Combine(Path.GetTempPath(),"yt-cleanup-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(cleanupDir);
+try
+{
+    var file=Path.Combine(cleanupDir,"fixture.mp3");
+    File.WriteAllText(file,"fixture");
+    var cleanupWarnings=new List<string>();
+    if(OperatingSystem.IsWindows())
+    {
+        using var locked=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.None);
+        await Maintenance.DeleteDirectoryAsync(cleanupDir,(operation,_)=>cleanupWarnings.Add(operation));
+        Check(Directory.Exists(cleanupDir)&&cleanupWarnings.SequenceEqual(new[]{"Delete temporary audio directory"}),"locked audio cleanup retries then reports once");
+    }
+    await Maintenance.DeleteDirectoryAsync(cleanupDir,(operation,_)=>cleanupWarnings.Add(operation));
+    Check(!Directory.Exists(cleanupDir),"temporary audio cleanup after unlock");
+    await Maintenance.DeleteDirectoryAsync(cleanupDir,(operation,_)=>cleanupWarnings.Add(operation));
+}
+finally{if(Directory.Exists(cleanupDir))Directory.Delete(cleanupDir,true);}
 
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler

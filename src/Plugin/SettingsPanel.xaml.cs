@@ -14,15 +14,16 @@ namespace Flow.Launcher.Plugin.YouTubeTranscript;
 internal partial class SettingsPanel : ScrollViewer
 {
     private sealed record ProviderOption(string Id, string Name);
-    private static readonly ProviderOption[] Options = HostedCatalog.All.Select(n=>new ProviderOption(n,n)).Concat(new ProviderOption[]
+    private static readonly ProviderOption[] Options = HostedCatalog.All.Select(n=>new ProviderOption(n,HostedCatalog.DisplayName(n))).Concat(new ProviderOption[]
     {
-        new("Transcript AI", "YouTube Transcript AI"),
-        new("YTTranscript.ai", "YTTranscript.ai"),
+        new("Transcript AI", HostedCatalog.DisplayName("Transcript AI")),
+        new("YTTranscript.ai", HostedCatalog.DisplayName("YTTranscript.ai")),
         new("Local endpoint", "Local / self-hosted")
     }).ToArray();
     internal sealed class ChainItem(string name,bool enabled,Func<ChainItem,bool,bool> change):INotifyPropertyChanged
     {
         public string Name {get;}=name;
+        public string DisplayName=>HostedCatalog.DisplayName(Name);
         private bool value=enabled;
         public bool Enabled
         {
@@ -71,7 +72,7 @@ internal partial class SettingsPanel : ScrollViewer
         var currentProfile=profiles.Single(p=>p.Id==activeProfile);
         ProfileName.Text=currentProfile.Name;
         foreach(var name in currentProfile.Providers)chain.Add(Item(name,!currentProfile.DisabledProviders.Contains(name)));
-        ChainCandidate.ItemsSource=HostedCatalog.All;
+        ChainCandidate.ItemsSource=Options.Where(o=>HostedCatalog.IsChainSource(o.Id)).ToArray();
         ChainCandidate.SelectedIndex=0;
         SingleTimeout.ItemsSource=new[]{10,15,30,45,60,90};
         SingleTimeout.SelectedItem=cfg.EffectiveSingleTimeout;
@@ -205,7 +206,7 @@ internal partial class SettingsPanel : ScrollViewer
     }
     private void AddChain(object sender,RoutedEventArgs e)
     {
-        if(ChainCandidate.SelectedItem is not string n||chain.Count>=10||chain.Any(x=>x.Name==n))
+        if(ChainCandidate.SelectedValue is not string n||chain.Count>=10||chain.Any(x=>x.Name==n))
         {StatusText.Text="Choose an unused provider; maximum 10.";return;}
         chain.Add(Item(n));ChainList.SelectedIndex=chain.Count-1;UpdateProvider();
     }

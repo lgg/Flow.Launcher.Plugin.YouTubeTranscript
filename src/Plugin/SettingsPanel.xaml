@@ -72,9 +72,9 @@
         <TextBlock Text="Timeout per chain attempt (seconds)" Style="{StaticResource FieldLabel}"/>
         <ComboBox x:Name="AttemptTimeout" AutomationProperties.Name="Timeout per chain attempt" SelectionChanged="ChainEdited"/>
         <TextBlock Text="Provider chain (in order)" Style="{StaticResource FieldLabel}"/>
-        <TextBlock Text="Up to 10 distinct no-key providers. One request at a time; stop on first success. Video ID or URL is shared with each attempted service. Additional providers may be unreliable." Style="{StaticResource Description}"/>
+        <TextBlock Text="Up to 10 distinct hosted providers. One request at a time; stop on first success. Each attempted service receives the video ID or URL. API-key providers are explicit opt-in and may incur charges; missing keys are skipped. Experimental sources may fail." Style="{StaticResource Description}"/>
         <ListBox Foreground="{DynamicResource Color05B}" Background="{DynamicResource Color02B}" BorderBrush="{DynamicResource Color14B}" x:Name="ChainList" MinHeight="90" MaxHeight="240" AutomationProperties.Name="Ordered provider chain">
-         <ListBox.ItemTemplate><DataTemplate><CheckBox Foreground="{DynamicResource Color05B}" Content="{Binding Name}" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></ListBox.ItemTemplate>
+         <ListBox.ItemTemplate><DataTemplate><CheckBox Foreground="{DynamicResource Color05B}" Content="{Binding DisplayName}" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></ListBox.ItemTemplate>
         </ListBox>
         <WrapPanel Margin="0,8,0,0">
          <Button x:Name="MoveUpButton" Content="Move up" Click="MoveChainUp" Margin="0,0,6,6"/>
@@ -82,7 +82,7 @@
          <Button x:Name="RemoveChainButton" Content="Remove" Click="RemoveChain" Margin="0,0,6,6"/>
          <Button x:Name="ResetChainButton" Content="Recommended order" Click="ResetChain" Margin="0,0,6,6"/>
         </WrapPanel>
-        <ComboBox x:Name="ChainCandidate" AutomationProperties.Name="Provider to add" Margin="0,6,0,0"/>
+        <ComboBox x:Name="ChainCandidate" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Provider to add" Margin="0,6,0,0"/>
         <Button x:Name="AddChainButton" Content="Add provider" Click="AddChain" HorizontalAlignment="Left" Margin="0,6,0,0"/>
        </StackPanel>
       </StackPanel>
@@ -98,7 +98,7 @@
       </StackPanel>
      </StackPanel></Border>
      <TextBlock Text="Available providers" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,10"/>
-     <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Hosted caption services" FontWeight="SemiBold"/><TextBlock Text="16 no-key services are listed in the provider selector and chain editor. DataToll and YouTube2Text had failed mobile probes; availability varies. Other providers may change or impose limits." Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel></Border>
+     <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Hosted caption services" FontWeight="SemiBold"/><TextBlock Text="16 no-key services and 2 optional personal-key services are available in the chain editor. DataToll and YouTube2Text had failed mobile probes; availability varies. Other providers may change or impose limits." Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="1" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
       <StackPanel><TextBlock Text="TubeTranscript.com" FontWeight="SemiBold"/><TextBlock Text="No API key · With and without timestamps · Experimental" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
