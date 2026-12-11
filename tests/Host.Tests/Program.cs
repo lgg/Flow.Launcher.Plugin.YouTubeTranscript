@@ -80,15 +80,22 @@ internal static class Program
             var chainProfile=new ChainProfile("test-chain","Chain test",["FreeTranscriptAPI","CleanTranscript","TubeTranscript.com"],10){DisabledProviders=["CleanTranscript"]};
             profileStore.Save(initialProfileSettings with {ChainEnabled=true,ChainProfiles=[chainProfile],ActiveChainId=chainProfile.Id,SingleTimeoutSeconds=60});
             var attempts=new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var chainSuccess=new FixtureProvider();
+            chainSuccess.Release.SetResult(true);
             using(var chainPlugin=new Main(name=>{
                 attempts.Enqueue(name);
-                return name=="FreeTranscriptAPI"?new RepeatedFailureProvider():new FixtureProvider();
+                return name=="FreeTranscriptAPI"?new RepeatedFailureProvider():chainSuccess;
             }))
             {
                 await chainPlugin.InitAsync(ctx);
                 var rows=await chainPlugin.QueryAsync(Q(Video.Url(id)),default);
                 rows.Single(x=>x.Title=="Get transcript").Action(new ActionContext());
-                await Until(async()=> (await chainPlugin.QueryAsync(Q(Video.Url(id)),default)).Any(x=>x.Title.StartsWith("Copy transcript")||x.Title=="Copy full transcript"));
+                await Until(async()=> {
+                    var results=await chainPlugin.QueryAsync(Q(Video.Url(id)),default);
+                    var failure=results.FirstOrDefault(x=>x.Title=="Last attempt failed");
+                    if(failure!=null)throw new Exception("Host chain failed: "+failure.SubTitle);
+                    return results.Any(x=>x.Title.StartsWith("Copy transcript")||x.Title=="Copy full transcript");
+                });
                 await Until(async()=> (await chainPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
                 Check(attempts.SequenceEqual(new[]{"FreeTranscriptAPI","TubeTranscript.com"}),"real host chain uses configured enabled providers and stops on success");
             }

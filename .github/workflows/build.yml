@@ -24,7 +24,14 @@ jobs:
           $tree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify tested tree' }
           "tree=$tree" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-dotnet@v4
+      - name: Check preinstalled SDK
+        id: sdk
+        shell: pwsh
+        run: |
+          $available = @(dotnet --list-sdks | Where-Object { $_ -match '^9\.0\.[2-9][0-9]{2} ' })
+          "available=$($available.Count -gt 0)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v5
+        if: steps.sdk.outputs.available != 'true'
         with:
           dotnet-version: '9.0.x'
       - name: Release pipeline regression checks
