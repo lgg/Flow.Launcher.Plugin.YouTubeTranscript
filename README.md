@@ -1,30 +1,103 @@
 <div align="center">
-  <img src="docs/assets/logo.svg" width="112" alt="YouTube Transcript logo">
+  <img src="docs/assets/logo.svg" width="100" alt="YouTube Transcript logo">
   <h1>YouTube Transcript</h1>
-  <p>Copy, read and save YouTube transcripts directly in Flow Launcher.</p>
-  <p><a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip"><img alt="Download latest release" src="https://img.shields.io/badge/Download-latest_release-e52c3b?style=for-the-badge&logo=github&logoColor=white"></a></p>
-  <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript"></a>
-  <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/actions/workflows/build.yml"><img alt="Build and tests" src="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/actions/workflows/build.yml/badge.svg?event=pull_request"></a>
-  <img alt="Flow Launcher 2.1.4+" src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-2563eb">
-  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4">
-  <p><a href="#installation">Installation</a> · <a href="#quick-start">Quick start</a> · <a href="#providers">Providers</a> · <a href="#privacy">Privacy</a></p>
+  <p><strong>Copy, read and save YouTube transcripts directly in Flow Launcher.</strong></p>
+  <p>Retrieve existing captions without opening another website or installing an AI model.<br>Choose from 16 no-key services, two personal-key APIs or your own transcription server.</p>
+  <p>
+    <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip"><img src="https://img.shields.io/badge/DOWNLOAD-e52c3b?style=for-the-badge&logo=github&logoColor=white" alt="Download latest release"></a>
+  </p>
+  <p>
+    <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest"><img src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.YouTubeTranscript?color=e52c3b" alt="Latest release"></a>
+    <a href="https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/lgg/Flow.Launcher.Plugin.YouTubeTranscript/build.yml?event=pull_request&amp;label=CI&amp;logo=github&amp;logoColor=white" alt="CI status"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-e52c3b" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/Flow%20Launcher-2.1.4%2B-e52c3b" alt="Flow Launcher 2.1.4 or later">
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4" alt="Windows 10 and 11">
+  </p>
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#installation">Installation</a> ·
+    <a href="#getting-started">Getting started</a> ·
+    <a href="#providers">Providers</a> ·
+    <a href="#privacy">Privacy</a> ·
+    <a href="#feedback">Feedback</a> ·
+    <a href="#documentation">Documentation</a>
+  </p>
 </div>
 
-Get existing YouTube captions without opening another website, copying them manually or installing an AI model. Choose from **16 services that require no API key**, two personal-key APIs, or your own transcription server. Keep your results in a searchable local history and copy the full text with or without timestamps.
+---
 
-## Installation
-
-Requires [Flow Launcher](https://www.flowlauncher.com/) 2.1.4 or newer on Windows 10/11.
-
-Open Flow Launcher and paste:
+<div align="center">
+  <p><a id="quick-installation"></a><strong>Quick installation</strong></p>
+  <p>Open Flow Launcher, paste the command below and select the install result.</p>
+</div>
 
 ```text
 pm install https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip
 ```
 
-Already installed? Download the latest ZIP from [Releases](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases) and use `pm update <local ZIP path>` in Flow Launcher.
+<p align="center">For easier installation and updates, we recommend <a href="https://github.com/lgg/Flow.Launcher.Plugin.GitHubPluginManager">GitHub Plugin Manager</a>. With the manager installed, run:</p>
 
-## Quick start
+```text
+ghpm install lgg/Flow.Launcher.Plugin.YouTubeTranscript
+```
+
+---
+
+<h2 align="center">Features</h2>
+
+<table width="100%">
+  <thead>
+    <tr>
+      <th width="300">Feature</th>
+      <th width="740">What you can do</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>One request or automatic fallback</strong></td>
+      <td>Choose a single provider, or try your own ordered chain until one succeeds.</td>
+    </tr>
+    <tr>
+      <td><strong>Background jobs</strong></td>
+      <td>Keep using your computer while a request runs. See the active provider, elapsed time and attempt number; cancel when needed.</td>
+    </tr>
+    <tr>
+      <td><strong>Full-text copying and export</strong></td>
+      <td>Copy Unicode text in full or export plain and timestamped TXT files when timings are available.</td>
+    </tr>
+    <tr>
+      <td><strong>Searchable local history</strong></td>
+      <td>Find previous transcripts by title or video ID, reuse a saved result, refresh it or delete it.</td>
+    </tr>
+    <tr>
+      <td><strong>Independent text viewer</strong></td>
+      <td>Read and temporarily edit text without changing the saved transcript. Use the built-in viewer, system TXT app or your preferred editor.</td>
+    </tr>
+    <tr>
+      <td><strong>Native Windows experience</strong></td>
+      <td>Theme-aware settings and viewer, support for light and dark themes.</td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+<h2 align="center">Installation</h2>
+
+**Requirements:** Windows 10/11 and Flow Launcher **2.1.4 or newer**.
+
+1. Download the [latest plugin ZIP](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases/latest/download/Flow.Launcher.Plugin.YouTubeTranscript.zip).
+2. Keep the ZIP intact and open Flow Launcher.
+3. Enter `pm install` followed by the ZIP's local path, then select the install result. Restart Flow Launcher if prompted.
+
+Alternatively, use one of the commands in [Quick installation](#quick-installation).
+
+Already installed? Use GitHub Plugin Manager or download the latest ZIP and run `pm update <local ZIP path>` in Flow Launcher.
+
+---
+
+<a id="quick-start"></a>
+<h2 align="center">Getting started</h2>
 
 1. Open Flow Launcher and type `yt` followed by a YouTube URL or video ID.
 2. Select **Get transcript**. The default provider is FreeTranscriptAPI; no key is required.
@@ -32,24 +105,32 @@ Already installed? Download the latest ZIP from [Releases](https://github.com/lg
 
 Type `yt` alone to browse history or paste a video link from the clipboard. To change the service or enable fallback, open **Settings → Plugins → YouTube Transcript → General** and save your selection.
 
-## Features
+---
 
-| | |
-| --- | --- |
-| **One request or automatic fallback** | Choose a single provider, or try your own ordered chain until one succeeds. |
-| **Background jobs** | Keep using your computer while a request runs. See the active provider, elapsed time and attempt number; cancel when needed. |
-| **Full-text copying and export** | Copy Unicode text in full or export plain and timestamped TXT files when timings are available. |
-| **Searchable local history** | Find previous transcripts by title or video ID, reuse a saved result, refresh it or delete it. |
-| **Independent text viewer** | Read and temporarily edit text without changing the saved transcript. Use the built-in viewer, system TXT app or your preferred editor. |
-| **Native Windows experience** | Theme-aware settings and viewer, support for light and dark themes. |
+<h2 align="center">Providers</h2>
 
-## Providers
-
-| Mode | What you need |
-| --- | --- |
-| **No API key** | 16 caption services; no local tools or account required by the plugin. |
-| **Personal API key** | YouTube Transcript AI or YTTranscript.ai; the latter requires an API-enabled paid plan. |
-| **Self-hosted** | Your own URL-to-text API, or an OpenAI-compatible speech endpoint with trusted yt-dlp and FFmpeg executables. |
+<table width="100%">
+  <thead>
+    <tr>
+      <th width="300">Mode</th>
+      <th width="740">What you need</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>No API key</strong></td>
+      <td>16 caption services; no local tools or account required by the plugin.</td>
+    </tr>
+    <tr>
+      <td><strong>Personal API key</strong></td>
+      <td>YouTube Transcript AI or YTTranscript.ai; the latter requires an API-enabled paid plan.</td>
+    </tr>
+    <tr>
+      <td><strong>Self-hosted</strong></td>
+      <td>Your own URL-to-text API, or an OpenAI-compatible speech endpoint with trusted yt-dlp and FFmpeg executables.</td>
+    </tr>
+  </tbody>
+</table>
 
 ### Sequential fallback
 
@@ -83,20 +164,31 @@ For a saved video, **Use configured chain** can reuse the saved transcript when 
 
 [Provider setup and details](docs/providers.md)
 
-## Privacy
+---
+
+<h2 align="center">Privacy</h2>
 
 The selected video ID or URL is sent only to services actually attempted. Personal keys are encrypted with Windows DPAPI and sent only to their corresponding service. Transcripts are stored locally until you delete them. Audio is sent only to your configured speech endpoint. Avoid sharing sensitive or unlisted video IDs with untrusted services, particularly experimental archive services.
 
-## Feedback
+---
+
+<h2 align="center">Feedback</h2>
 
 Found a bug or a provider that no longer works? [Open an issue](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/issues/new) with your Flow Launcher version, plugin version, selected provider and a reproducible example. Never include API keys or private transcript text.
 
-<details>
-<summary>For developers</summary>
+---
 
-See [provider contracts](docs/providers.md), [build and validation instructions](docs/validation.md), and the [release history](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases).
+<h2 align="center">Documentation</h2>
 
-</details>
+- [Provider setup and contracts](docs/providers.md)
+- [Build and validation instructions](docs/validation.md)
+- [Release history](https://github.com/lgg/Flow.Launcher.Plugin.YouTubeTranscript/releases)
+
+---
+
+<h2 align="center">License</h2>
+
+Licensed under the [MIT License](LICENSE).
 
 ---
 
