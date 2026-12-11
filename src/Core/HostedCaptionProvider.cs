@@ -22,13 +22,15 @@ public sealed class ProviderChain(IReadOnlyList<string> names, int timeoutSecond
 {
     public async Task<Transcript> GetAsync(string id,CancellationToken ct)
     {
-        if(!HostedCatalog.ValidChain(names)||!HostedCatalog.ValidTimeout(timeoutSeconds))throw new ProviderException("Invalid provider chain.");
+        var ordered=names.ToArray();
+        if(!HostedCatalog.ValidChain(ordered)||!HostedCatalog.ValidTimeout(timeoutSeconds))throw new ProviderException("Invalid provider chain.");
         var failures=new List<string>();
-        for(int i=0;i<names.Count;i++)
+        for(int i=0;i<ordered.Length;i++)
         {
             ct.ThrowIfCancellationRequested();
-            string name=names[i];
-            progress?.Invoke($"Attempt {i+1}/{names.Count}: {name}");
+            string name=ordered[i];
+            progress?.Invoke($"Attempt {i+1}/{ordered.Length}: {name}");
+            ct.ThrowIfCancellationRequested();
             using var attempt=CancellationTokenSource.CreateLinkedTokenSource(ct);
             attempt.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             try
@@ -36,10 +38,10 @@ public sealed class ProviderChain(IReadOnlyList<string> names, int timeoutSecond
                 var result=await factory(name).GetAsync(id,attempt.Token).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 attempt.Token.ThrowIfCancellationRequested();
-                if(result.Id!=id||string.IsNullOrWhiteSpace(result.Text)||result.Text.Length>Cache.MaxCharacters||result.Text.Contains('\0'))throw new ProviderException("Invalid transcript.");
-                return result;
+                if(result?.Id!=id||!Cache.IsValidTranscript(result))throw new ProviderException("Invalid transcript.");
+                return result!;
             }
-            catch(OperationCanceledException) when(!ct.IsCancellationRequested){failures.Add(name+": timed out");}
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested&&attempt.IsCancellationRequested){failures.Add(name+": timed out");}
             catch(ProviderException ex){ct.ThrowIfCancellationRequested();failures.Add(name+": "+ex.Message);}
             catch(HttpRequestException){ct.ThrowIfCancellationRequested();failures.Add(name+": network error");}
             catch(IOException){ct.ThrowIfCancellationRequested();failures.Add(name+": network error");}
@@ -90,16 +92,17 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
         var (status,body)=await http.Send(req,ct,name).ConfigureAwait(false);
         if(status!=HttpStatusCode.OK)throw Bad();
         try{return Parse(name,id,body,ct);}
-        catch(ProviderException ex) when(ex.Message=="Provider rate limit reached."){http.RecordCooldown(name,TimeSpan.FromMinutes(1));throw;}
+        catch(ProviderException ex) when(ex.Reason==ProviderFailure.RateLimited){http.RecordCooldown(name,TimeSpan.FromMinutes(1));throw;}
     }
     private static JsonElement Field(JsonElement root,string key)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(key,out var v)?v:default;
     private static string? Str(JsonElement root,string key)=>Field(root,key).ValueKind==JsonValueKind.String?Field(root,key).GetString():null;
     private static string Required(JsonElement root,string key)=>Str(root,key)??throw Bad();
     private static JsonElement ArrayField(JsonElement root,string key)=>Field(root,key).ValueKind==JsonValueKind.Array?Field(root,key):throw Bad();
     private static bool True(JsonElement root,string key)=>Field(root,key).ValueKind==JsonValueKind.True;
+    private static bool Flagged(JsonElement root,string key)=>Field(root,key).ValueKind is not (JsonValueKind.Undefined or JsonValueKind.False);
     private static void Root(JsonElement root,bool preview=false)
     {
-        if(root.ValueKind!=JsonValueKind.Object||True(root,"partial")||True(root,"truncated")||(!preview&&True(root,"preview")))throw Bad();
+        if(root.ValueKind!=JsonValueKind.Object||Flagged(root,"partial")||Flagged(root,"truncated")||(!preview&&Flagged(root,"preview")))throw Bad();
         foreach(var k in new[]{"success","ok"})if(Field(root,k).ValueKind!=JsonValueKind.Undefined&&!True(root,k))throw Bad();
         var error=Field(root,"error");
         if(error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.False)&&!(error.ValueKind==JsonValueKind.String&&error.GetString()==""))throw Bad();
@@ -110,7 +113,7 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
     private static string? Lang(JsonElement root,string key)
     {
         var s=Str(root,key);
-        return s!=null&&s!="auto"&&s.Length<=35&&Regex.IsMatch(s,@"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")?s:null;
+        return s!=null&&!s.Equals("auto",StringComparison.OrdinalIgnoreCase)&&s.Length<=35&&Regex.IsMatch(s,@"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")?s:null;
     }
     private static double Time(JsonElement value,double divisor=1,bool strings=false)
     {
@@ -135,13 +138,13 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
             else {if(strict)throw Bad();hasTimes=false;}
             value=value.Trim();
             if(value.Length==0)return;
-            if(value.Contains('\0'))throw Bad();
-            if((long)plain.Length+value.Length+1>MaxCaptionChars)throw Bad();
+            if(!Cache.ValidText(value))throw Bad();
+            if((long)plain.Length+value.Length+(plain.Length>0?1:0)>MaxCaptionChars)throw Bad();
             TranscriptFormats.Append(plain,value,"\n");
             if(hasTimes&&start.HasValue)
             {
                 var line=TranscriptFormats.Stamp(start.Value)+" "+value;
-                if((long)timed.Length+line.Length+1>MaxCaptionChars){hasTimes=false;timed.Clear();}
+                if((long)timed.Length+line.Length+(timed.Length>0?1:0)>MaxCaptionChars){hasTimes=false;timed.Clear();}
                 else TranscriptFormats.Append(timed,line,"\n");
             }
         }
@@ -211,37 +214,66 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
         }
         return output.Finish();
     }
+    private static readonly Regex Attribute=Rx(@"\G\s+([A-Za-z_:][A-Za-z0-9_:.-]*)(?:\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'=<>]+)))?",RegexOptions.IgnoreCase);
+    private static Dictionary<string,string> Attributes(string source)
+    {
+        var attrs=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        int pos=0;
+        while(pos<source.Length)
+        {
+            if(string.IsNullOrWhiteSpace(source[pos..]))break;
+            var m=Attribute.Match(source,pos);
+            if(!m.Success||m.Index!=pos)throw Bad();
+            var value=m.Groups[2].Success?m.Groups[2].Value:m.Groups[3].Success?m.Groups[3].Value:m.Groups[4].Value;
+            if(!attrs.TryAdd(m.Groups[1].Value,WebUtility.HtmlDecode(value)))throw Bad();
+            pos+=m.Length;
+        }
+        return attrs;
+    }
+    private const RegexOptions HtmlOptions=RegexOptions.IgnoreCase|RegexOptions.Singleline;
+    private static readonly Regex HtmlTitle=Rx(@"<title\b[^>]{0,256}>([^<]{1,1000})</title>",HtmlOptions);
+    private static readonly Regex HiddenHtml=Rx(@"<(script|style|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->",HtmlOptions);
+    private static readonly Regex UnclosedHidden=Rx(@"<(?:script|style|template)\b|<!--",HtmlOptions);
+    private static readonly Regex OrderedList=Rx(@"<ol\b([^>]{0,2048})>(.*?)</ol>",HtmlOptions);
+    private static readonly Regex ListItem=Rx(@"<li\b[^>]{0,2048}>(.*?)</li>",HtmlOptions);
+    private static readonly Regex CaptionRow=Rx(@"^\s*<a\b([^>]{1,2048})>([^<]{1,32})</a>\s*<(p|div)\b[^>]{0,2048}>(.*?)</\3>\s*$",HtmlOptions);
+    private static readonly Regex InnerParagraph=Rx(@"^\s*<p\b[^>]{0,2048}>(.*?)</p>\s*$",HtmlOptions);
+    private static readonly Regex BreakTag=Rx(@"<br\s*/?>",HtmlOptions);
+    private static readonly Regex AnyTag=Rx(@"<[^>]*>");
     private static Transcript Html(string name,string id,string body,CancellationToken ct)
     {
-        var opt=RegexOptions.IgnoreCase|RegexOptions.Singleline;
         if(!body.Contains("<html",StringComparison.OrdinalIgnoreCase)||!body.Contains("</html>",StringComparison.OrdinalIgnoreCase))throw Bad();
-        var title=Rx(@"<title\b[^>]{0,256}>([^<]{1,1000})</title>",opt).Match(body);
-        var visible=Rx(@"<(script|style|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->",opt).Replace(body,"");
+        var title=HtmlTitle.Match(body);
+        var visible=HiddenHtml.Replace(body,"");
+        if(UnclosedHidden.IsMatch(visible))throw Bad();
         var results=new List<Transcript>();
-        foreach(Match list in Rx(@"<ol\b([^>]{0,2048})>(.*?)</ol>",opt).Matches(visible))
+        foreach(Match list in OrderedList.Matches(visible))
         {
             ct.ThrowIfCancellationRequested();
-            if(name=="TranscriptYouTube"&&!list.Groups[1].Value.Contains("transcript-list"))continue;
+            if(name=="TranscriptYouTube")
+            {
+                var attrs=Attributes(list.Groups[1].Value);
+                if(!attrs.TryGetValue("class",out var cls)||!cls.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Contains("transcript-list"))continue;
+            }
             var output=new Output(name,id,title.Success?WebUtility.HtmlDecode(title.Groups[1].Value):null,null);
             var contents=list.Groups[2].Value;int cursor=0,count=0;bool invalid=false;
-            foreach(Match row in Rx(@"<li\b[^>]{0,2048}>(.*?)</li>",opt).Matches(contents))
+            foreach(Match row in ListItem.Matches(contents))
             {
                 ct.ThrowIfCancellationRequested();
                 if(!string.IsNullOrWhiteSpace(contents[cursor..row.Index])||row.Length>64000){invalid=true;break;}
                 cursor=row.Index+row.Length;
-                var m=Rx(@"^\s*<a\b([^>]{1,2048})>([^<]{1,32})</a>\s*<(p|div)\b[^>]{0,2048}>(.*?)</\3>\s*$",opt).Match(row.Groups[1].Value);
+                var m=CaptionRow.Match(row.Groups[1].Value);
                 if(!m.Success){invalid=true;break;}
-                var href=Rx(@"\bhref\s*=\s*[""']([^""']{1,2048})[""']",opt).Match(m.Groups[1].Value);
-                var url=WebUtility.HtmlDecode(href.Groups[1].Value);
-                if(!href.Success||Video.Parse(url)!=id||!Uri.TryCreate(url,UriKind.Absolute,out var uri)){invalid=true;break;}
+                var attrs=Attributes(m.Groups[1].Value);
+                if(!attrs.TryGetValue("href",out var url)||Video.Parse(url)!=id||!Uri.TryCreate(url,UriKind.Absolute,out var uri)){invalid=true;break;}
                 var start=Clock(WebUtility.HtmlDecode(m.Groups[2].Value).Trim());
-                var target=uri.Query.TrimStart('?').Split('&').FirstOrDefault(p=>p.StartsWith("t="));
-                if(target==null||!long.TryParse(target[2..].TrimEnd('s'),out var t)||Math.Abs(start-t)>1){invalid=true;break;}
+                var targets=uri.Query.TrimStart('?').Split('&').Where(p=>p.StartsWith("t=",StringComparison.Ordinal)).ToArray();
+                if(targets.Length!=1||!long.TryParse(targets[0][2..].TrimEnd('s'),NumberStyles.None,CultureInfo.InvariantCulture,out var t)||Math.Abs(start-t)>1){invalid=true;break;}
                 var raw=m.Groups[4].Value;
-                var inner=Rx(@"^\s*<p\b[^>]{0,2048}>(.*?)</p>\s*$",opt).Match(raw);
+                var inner=InnerParagraph.Match(raw);
                 if(m.Groups[3].Value.Equals("div",StringComparison.OrdinalIgnoreCase)&&inner.Success)raw=inner.Groups[1].Value;
-                raw=Rx(@"<br\s*/?>",opt).Replace(raw,"\n");
-                if(Rx(@"<[^>]*>").IsMatch(raw)){invalid=true;break;}
+                raw=BreakTag.Replace(raw,"\n");
+                if(AnyTag.IsMatch(raw)){invalid=true;break;}
                 output.Add(WebUtility.HtmlDecode(raw),start);count++;
             }
             if(!invalid&&count>0&&string.IsNullOrWhiteSpace(contents[cursor..]))results.Add(output.Finish());
@@ -258,9 +290,9 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
             if(name=="CleanTranscript")return Clean(id,body,ct);
             if(name is "YouTuTranscript" or "TranscriptYouTube")return Html(name,id,body,ct);
             if(name=="CopyYouTubeTranscript")return Srt(id,body,ct);
-            using var doc=JsonDocument.Parse(body);
+            using var doc=ProviderJson.Parse(body,ct);
             var root=doc.RootElement;
-            if(name=="TranscribeYouTube"&&!True(root,"ok"))throw new ProviderException(Str(root,"error") switch {"NO_CAPTIONS"=>"No captions available.","RATE_LIMITED"=>"Provider rate limit reached.",_=>"Provider unavailable."});
+            if(name=="TranscribeYouTube"&&!True(root,"ok"))throw new ProviderException(Str(root,"error") switch {"NO_CAPTIONS"=>"No captions available.","RATE_LIMITED"=>"Provider rate limit reached.",_=>"Provider unavailable."},Str(root,"error")=="RATE_LIMITED"?ProviderFailure.RateLimited:ProviderFailure.Unavailable);
             Root(root,name=="DataToll");OptionalIdentity(root,id);
             Output Out(JsonElement item,string? language)=>new(name,id,Str(item,"title"),language);
             Output output;JsonElement items;
@@ -300,6 +332,7 @@ public sealed class HostedCaptionProvider(ProviderHttp http,string name):IVideoP
         catch(JsonException){throw Bad();}
         catch(RegexMatchTimeoutException){throw Bad();}
         catch(FormatException){throw Bad();}
+        catch(InvalidOperationException){throw Bad();}
         catch(OverflowException){throw Bad();}
     }
 }

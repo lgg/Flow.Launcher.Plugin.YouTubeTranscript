@@ -6,3 +6,5 @@
 - Preserve the last successful transcript on failed refresh. Never truncate copied text silently.
 - Keep host-specific UI separate from provider adapters and storage; use native Flow theme resources.
 - Public README is product documentation, not a development log.
+
+- Validate the PR merge tree only once: build the solution, run test binaries without rebuilding, publish without rebuilding, and compare the packaged DLLs to the tested binaries. Master and tag events must never rerun builds or tests. Publish the exact successful PR artifact after validating its Git tree, PR/run identity, manifest and hashes; fail closed if the artifact cannot be proven. Do not bypass production paths in tests.

@@ -74,6 +74,35 @@ internal static class Program
             try{store.Save(restored with {ActiveChainId="missing"});throw new Exception("invalid active profile saved");}catch(InvalidDataException){}
             Check(store.Load().ActiveChainId=="custom","invalid profile cannot overwrite settings");
             store.Save(original);
+
+            var profileStore=new SettingsStore(Path.Combine(dir,"Settings.json"));
+            var initialProfileSettings=profileStore.Load();
+            var chainProfile=new ChainProfile("test-chain","Chain test",["FreeTranscriptAPI","CleanTranscript","TubeTranscript.com"],10){DisabledProviders=["CleanTranscript"]};
+            profileStore.Save(initialProfileSettings with {ChainEnabled=true,ChainProfiles=[chainProfile],ActiveChainId=chainProfile.Id,SingleTimeoutSeconds=60});
+            var attempts=new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var chainSuccess=new FixtureProvider();
+            chainSuccess.Release.SetResult(true);
+            using(var chainPlugin=new Main(name=>{
+                attempts.Enqueue(name);
+                return name=="FreeTranscriptAPI"?new RepeatedFailureProvider():chainSuccess;
+            }))
+            {
+                await chainPlugin.InitAsync(ctx);
+                var rows=await chainPlugin.QueryAsync(Q(Video.Url(id)),default);
+                rows.Single(x=>x.Title=="Get transcript").Action(new ActionContext());
+                await Until(async()=> {
+                    var results=await chainPlugin.QueryAsync(Q(Video.Url(id)),default);
+                    var failure=results.FirstOrDefault(x=>x.Title=="Last attempt failed");
+                    if(failure!=null)throw new Exception("Host chain failed: "+failure.SubTitle);
+                    return results.Any(x=>x.Title.StartsWith("Copy transcript")||x.Title=="Copy full transcript");
+                });
+                await Until(async()=> (await chainPlugin.QueryAsync(Q(Video.Url(id)),default)).All(x=>x.Title!="Transcription in progress"));
+                Check(attempts.SequenceEqual(new[]{"FreeTranscriptAPI","TubeTranscript.com"}),"real host chain uses configured enabled providers and stops on success");
+            }
+            new Cache(Path.Combine(dir,"Transcripts")).Delete(id);
+            if(Directory.Exists(Path.Combine(dir,"Transcripts")))Directory.Delete(Path.Combine(dir,"Transcripts"),true);
+            profileStore.Save(initialProfileSettings);
+
             var initialFailure=new RepeatedFailureProvider();
             using(var fresh=new Main(()=>initialFailure))
             {
@@ -109,6 +138,26 @@ internal static class Program
                 Check(panel.ChainEditor.Visibility==Visibility.Visible&&!panel.DefaultProvider.IsEnabled,"chain mode exposes editor");
                 panel.ChainEnabled.IsChecked=false;
                 Check(panel.DefaultProvider.IsEnabled,"single mode restored");
+                Settings? chainSaved=null;
+                var profilePanel=new SettingsPanel(new Settings(),value=>{chainSaved=value;return Task.CompletedTask;});
+                profilePanel.ChainEnabled.IsChecked=true;
+                profilePanel.NewProfileButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                profilePanel.ProfileName.Text="My chain";
+                profilePanel.AttemptTimeout.SelectedItem=15;
+                var firstItem=(SettingsPanel.ChainItem)profilePanel.ChainList.Items[0];
+                firstItem.Enabled=false;
+                profilePanel.ChainList.SelectedIndex=1;
+                profilePanel.MoveUpButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                profilePanel.ProfilePicker.SelectedValue="default";
+                Check(profilePanel.AttemptTimeout.SelectedItem is 30&&((SettingsPanel.ChainItem)profilePanel.ChainList.Items[0]).Enabled,"switching restores each profile independently");
+                profilePanel.ProfilePicker.SelectedIndex=1;
+                Check(profilePanel.ProfileName.Text=="My chain"&&profilePanel.AttemptTimeout.SelectedItem is 15&&((SettingsPanel.ChainItem)profilePanel.ChainList.Items[0]).Name=="CleanTranscript"&&!((SettingsPanel.ChainItem)profilePanel.ChainList.Items[1]).Enabled,"profile edits survive switching");
+                profilePanel.ChainEnabled.IsChecked=false;
+                profilePanel.SingleTimeout.SelectedItem=60;
+                profilePanel.ChainEnabled.IsChecked=true;
+                profilePanel.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>Task.FromResult(profilePanel.SaveButton.IsEnabled));
+                Check(chainSaved!=null&&chainSaved.ChainEnabled&&chainSaved.ChainProfiles.Length==2&&chainSaved.EffectiveSingleTimeout==60&&chainSaved.AttemptTimeoutSeconds==15&&!chainSaved.Chain.Contains("FreeTranscriptAPI"),"profile editing and separate single timeout saved");
                 Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
                 panel.LocalMode.SelectedItem="OpenAI audio";
                 Check(panel.AudioTools.Visibility==Visibility.Visible&&panel.Endpoint.Text.EndsWith("/audio/transcriptions"),"audio mode displays requirements");

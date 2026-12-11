@@ -51,11 +51,12 @@ internal sealed class TranscriptWindow:Window
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         Button Make(string label)=>new(){Content=label,Margin=new Thickness(8,0,0,0)};
         CopyButton=Make("Copy all");CopyButton.Click+=async(_,_)=>await CopyText(false,false);
-        var reset=Make("Reset edits");reset.Click+=(_,_)=>{Editor.IsUndoEnabled=false;Editor.Text=original;Editor.IsUndoEnabled=true;Status.Text="Original text restored.";};
+        var reset=Make("Reset edits");
         var close=Make("Close");close.Click+=(_,_)=>Close();
         buttons.Children.Add(CopyButton);buttons.Children.Add(reset);buttons.Children.Add(close);
         DockPanel.SetDock(buttons,Dock.Right);footer.Children.Add(buttons);
         Status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=foreground,VerticalAlignment=VerticalAlignment.Center};
+        reset.Click+=(_,_)=>{Editor.IsUndoEnabled=false;Editor.Text=original;Editor.IsUndoEnabled=true;Status.Text="Original text restored.";};
         footer.Children.Add(Status);Grid.SetRow(footer,2);grid.Children.Add(footer);
         Content=grid;
         Editor.TextChanged+=(_,_)=>editRevision++;

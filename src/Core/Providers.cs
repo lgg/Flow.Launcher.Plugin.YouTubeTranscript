@@ -14,15 +14,43 @@ public interface IVideoProvider
 {
     Task<Transcript> GetAsync(string id, CancellationToken token);
 }
-public sealed class ProviderException(string message) : Exception(message);
+public enum ProviderFailure { InvalidResponse, RateLimited, Unavailable }
+public sealed class ProviderException(string message,ProviderFailure reason=ProviderFailure.InvalidResponse) : Exception(message)
+{
+    public ProviderFailure Reason {get;}=reason;
+}
 
 internal static class ProviderJson
 {
-    public static JsonDocument Parse(string body)
+    public static JsonDocument Parse(string body,CancellationToken ct=default)
     {
-        try{return JsonDocument.Parse(body);}
-        catch(JsonException){throw new ProviderException("Provider returned invalid JSON.");}
+        JsonDocument? doc=null;
+        try
+        {
+            doc=JsonDocument.Parse(body);
+            Validate(doc.RootElement,ct);
+            return doc;
+        }
+        catch(JsonException){doc?.Dispose();throw new ProviderException("Provider returned invalid JSON.");}
+        catch(InvalidOperationException){doc?.Dispose();throw new ProviderException("Provider returned invalid JSON text.");}
+        catch{doc?.Dispose();throw;}
     }
+    private static void Validate(JsonElement value,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(value.ValueKind==JsonValueKind.Object)
+        {
+            var names=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var p in value.EnumerateObject())
+            {
+                if(!names.Add(p.Name))throw new ProviderException("Provider returned duplicate JSON fields.");
+                Validate(p.Value,ct);
+            }
+        }
+        else if(value.ValueKind==JsonValueKind.Array)foreach(var child in value.EnumerateArray())Validate(child,ct);
+        else if(value.ValueKind==JsonValueKind.String)_=value.GetString();
+    }
+    public static bool Partial(JsonElement item)=>item.ValueKind==JsonValueKind.Object&&new[]{"partial","truncated","preview"}.Any(k=>item.TryGetProperty(k,out var v)&&v.ValueKind!=JsonValueKind.False);
     public static string Language(string? value)=>string.IsNullOrWhiteSpace(value)?"auto":value.Trim();
 }
 
@@ -40,14 +68,14 @@ public sealed class ProviderHttp(HttpClient client)
     {
         ct.ThrowIfCancellationRequested();
         if(hostedProvider!=null&&Limits.TryGetValue(hostedProvider,out var until)&&until>DateTimeOffset.UtcNow)
-            throw new ProviderException("Provider cooldown active. Retry later.");
+            throw new ProviderException("Provider cooldown active. Retry later.",ProviderFailure.RateLimited);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if(hostedProvider!=null&&(response.StatusCode==HttpStatusCode.TooManyRequests||response.StatusCode==HttpStatusCode.ServiceUnavailable&&response.Headers.RetryAfter!=null))
         {
             var retry=response.Headers.RetryAfter;
             var seconds=retry?.Delta?.TotalSeconds??(retry?.Date is DateTimeOffset date?(date-DateTimeOffset.UtcNow).TotalSeconds:60);
             if(response.Headers.TryGetValues("X-RateLimit-Reset",out var resets)&&long.TryParse(resets.FirstOrDefault(),out var reset))
-                seconds=Math.Max(seconds,reset-DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                seconds=Math.Max(seconds,(double)reset-DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             RecordCooldown(hostedProvider,TimeSpan.FromSeconds(Math.Clamp(seconds,1,7*24*3600)));
         }
         if (!response.IsSuccessStatusCode)
@@ -58,7 +86,7 @@ public sealed class ProviderHttp(HttpClient client)
                 HttpStatusCode.NotFound => "Video or transcript unavailable.",
                 HttpStatusCode.PaymentRequired => "Provider quota or payment required.",
                 _ => $"Provider returned HTTP {(int)response.StatusCode}."
-            });
+            },response.StatusCode==HttpStatusCode.TooManyRequests?ProviderFailure.RateLimited:ProviderFailure.Unavailable);
         if (response.StatusCode == HttpStatusCode.PartialContent)
             throw new ProviderException("No available captions.");
         int maxBytes=hostedProvider==null?MaxResponseBytes:8*1024*1024;
@@ -80,7 +108,7 @@ public sealed class ProviderHttp(HttpClient client)
         return (response.StatusCode, body);
     }
     public static HttpClient Create() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli }) { Timeout = Timeout.InfiniteTimeSpan };
-    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && !key.Any(ch=>char.IsWhiteSpace(ch)||char.IsControl(ch)) ? key : throw new ProviderException("Configure the provider API key.");
+    public static string RequireKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Length <= 4096 && key.All(ch=>ch is >= '!' and <= '~') ? key : throw new ProviderException("Configure the provider API key.");
 }
 
 public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
@@ -97,7 +125,7 @@ public sealed class TranscriptAi(ProviderHttp http, string key) : IVideoProvider
         var title = firstLine["# Transcript:".Length..].Trim();
         var lines = body.Split('\n');
         var expected = "Source video: " + Video.Url(id);
-        if (!lines.Take(12).Any(line => line.TrimEnd('\r') == expected) ||
+        if (!lines.Take(12).Where(line=>line.StartsWith("Source video:",StringComparison.Ordinal)).Select(line=>line.TrimEnd('\r')).SequenceEqual(new[]{expected}) ||
             !lines.Any(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"^\[\d+:\d{2}(?::\d{2})?\]\s+\S")))
             throw new ProviderException("Response has no matching video or transcript paragraphs.");
         var languageLine=lines.Take(12).FirstOrDefault(line=>line.StartsWith("Language: ",StringComparison.Ordinal));
@@ -117,9 +145,9 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
         req.Content = new StringContent(JsonSerializer.Serialize(new { ids = new[] { id } }), Encoding.UTF8, "application/json");
         var (status, body) = await http.Send(req, ct);
         if (status != HttpStatusCode.OK) throw new ProviderException("Unexpected transcript response.");
-        using var doc = ProviderJson.Parse(body);
+        using var doc = ProviderJson.Parse(body,ct);
         var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
+        if (root.ValueKind != JsonValueKind.Object || ProviderJson.Partial(root) || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True ||
             !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
             throw new ProviderException("Provider did not return a transcript.");
         var entries = data.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object &&
@@ -127,7 +155,7 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
             value.GetString() == id).ToArray();
         if (entries.Length != 1) throw new ProviderException("No matching transcript available.");
         var entry = entries[0];
-        if (!entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
+        if (ProviderJson.Partial(entry) || !entry.TryGetProperty("transcript", out var segments) || segments.ValueKind != JsonValueKind.Array)
             throw new ProviderException("No transcript segments available.");
         var lines = new List<string>();
         var timed=new StringBuilder();bool hasTimes=true;double previous=-1;
@@ -138,6 +166,7 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
             if (segment.ValueKind != JsonValueKind.Object || !segment.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
                 throw new ProviderException("Invalid transcript segment.");
             var value=text.GetString()!;
+            if(value.Contains('\0'))throw new ProviderException("Invalid caption text.");
             length+=value.Length+(lines.Count>0?1L:0L);
             if(length>Cache.MaxCharacters)throw new ProviderException("Transcript exceeds the storage limit.");
             lines.Add(value);
@@ -145,7 +174,9 @@ public sealed class YtTranscript(ProviderHttp http, string key) : IVideoProvider
             if(hasTimes&&segment.TryGetProperty("offset",out var offset)&&offset.ValueKind==JsonValueKind.Number&&offset.TryGetDouble(out var start)&&TranscriptFormats.ValidSeconds(start)&&start>=previous)
             {
                 previous=start;
-                TranscriptFormats.Append(timed,TranscriptFormats.Stamp(start)+" "+value,"\n");
+                var line=TranscriptFormats.Stamp(start)+" "+value;
+                if((long)timed.Length+line.Length+(timed.Length>0?1:0)>Cache.MaxCharacters){hasTimes=false;timed.Clear();}
+                else TranscriptFormats.Append(timed,line,"\n");
             }
             else hasTimes=false;
         }
@@ -180,9 +211,9 @@ public sealed class LocalUrlProvider(ProviderHttp http, Uri endpoint, string? ke
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         var (status, body) = await http.Send(request, ct);
         if (status != HttpStatusCode.OK) throw new ProviderException("The local URL service must return a completed HTTP 200 response.");
-        using var doc = ProviderJson.Parse(body);
+        using var doc = ProviderJson.Parse(body,ct);
         var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object ||
+        if (root.ValueKind != JsonValueKind.Object || ProviderJson.Partial(root) ||
             !root.TryGetProperty("videoId",out var returnedId) || returnedId.ValueKind != JsonValueKind.String || returnedId.GetString() != id ||
             !root.TryGetProperty("text",out var text) || text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString()))
             throw new ProviderException("Invalid or mismatched local transcript.");
@@ -221,7 +252,7 @@ public sealed class SpeechEndpoint(ProviderHttp http, Uri endpoint, string model
         request.Content = form;
         var (status, body) = await http.Send(request, ct);
         if(status!=HttpStatusCode.OK)throw new ProviderException("Speech API must return a completed HTTP 200 response.");
-        using var doc = ProviderJson.Parse(body);
+        using var doc = ProviderJson.Parse(body,ct);
         var root=doc.RootElement;
         var text=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("text",out var field)&&field.ValueKind==JsonValueKind.String?field.GetString():null;
         return text ?? throw new ProviderException("Speech API response has no text field.");

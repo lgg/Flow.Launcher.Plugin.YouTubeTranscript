@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -19,7 +20,32 @@ internal partial class SettingsPanel : ScrollViewer
         new("YTTranscript.ai", "YTTranscript.ai"),
         new("Local endpoint", "Local / self-hosted")
     }).ToArray();
-    private readonly ObservableCollection<string> chain=new();
+    internal sealed class ChainItem(string name,bool enabled,Func<ChainItem,bool,bool> change):INotifyPropertyChanged
+    {
+        public string Name {get;}=name;
+        private bool value=enabled;
+        public bool Enabled
+        {
+            get=>value;
+            set
+            {
+                if(this.value==value)return;
+                if(change(this,value))this.value=value;
+                PropertyChanged?.Invoke(this,new(nameof(Enabled)));
+            }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+    private readonly ObservableCollection<ChainItem> chain=new();
+    private ChainItem Item(string name,bool enabled=true)
+    {
+        var item=new ChainItem(name,enabled,(entry,enable)=>{
+            if(!enable&&chain.Count(x=>x.Enabled)<=1){StatusText.Text="Keep at least one enabled provider.";return false;}
+            return true;
+        });
+        item.PropertyChanged+=(_,_)=>{if(!initializing&&!switchingProfile)UpdateProvider();};
+        return item;
+    }
     private readonly ObservableCollection<ChainProfile> profiles=new();
     private string activeProfile="";
     private bool switchingProfile;
@@ -44,9 +70,11 @@ internal partial class SettingsPanel : ScrollViewer
         ProfilePicker.SelectedValue=activeProfile;
         var currentProfile=profiles.Single(p=>p.Id==activeProfile);
         ProfileName.Text=currentProfile.Name;
-        foreach(var name in currentProfile.Providers)chain.Add(name);
+        foreach(var name in currentProfile.Providers)chain.Add(Item(name,!currentProfile.DisabledProviders.Contains(name)));
         ChainCandidate.ItemsSource=HostedCatalog.All;
         ChainCandidate.SelectedIndex=0;
+        SingleTimeout.ItemsSource=new[]{10,15,30,45,60,90};
+        SingleTimeout.SelectedItem=cfg.EffectiveSingleTimeout;
         AttemptTimeout.ItemsSource=new[]{10,15,30,45,60,90};
         AttemptTimeout.SelectedItem=cfg.AttemptTimeoutSeconds;
         ChainEnabled.IsChecked=cfg.ChainEnabled;
@@ -83,18 +111,22 @@ internal partial class SettingsPanel : ScrollViewer
 
     private void ProviderChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!initializing) UpdateProvider();
+        if (!initializing) {UpdateChainMode();UpdateProvider();}
     }
 
     private void UpdateProvider()
     {
         var option = DefaultProvider.SelectedItem as ProviderOption;
-        bool dirty = option?.Id != saved.Provider || (ChainEnabled.IsChecked==true)!=saved.ChainEnabled || activeProfile!=saved.ActiveChainId || !chain.SequenceEqual(saved.Chain);
-        ActiveProviderText.Text = (ChainEnabled.IsChecked==true?$"Provider chain: {chain.Count} attempts":(dirty ? "Selected provider: " : "Default provider: ") + option?.Name) +
+        var current=CurrentProfile();
+        var edited=profiles.Select(p=>p.Id==activeProfile?current:p).ToArray();
+        bool dirty = option?.Id != saved.Provider || (ChainEnabled.IsChecked==true)!=saved.ChainEnabled || activeProfile!=saved.ActiveChainId || (SingleTimeout.SelectedItem is int single&&single!=saved.EffectiveSingleTimeout) || edited.Length!=saved.ChainProfiles.Length || !edited.Zip(saved.ChainProfiles).All(pair=>SameProfile(pair.First,pair.Second));
+        ActiveProviderText.Text = (ChainEnabled.IsChecked==true?$"Provider chain: {chain.Count(x=>x.Enabled)} enabled attempts":(dirty ? "Selected provider: " : "Default provider: ") + option?.Name) +
             (dirty ? " · Save to apply" : "");
         StatusText.Text = dirty ? "Save settings to apply your selection." : "";
     }
 
+    private static bool SameProfile(ChainProfile a,ChainProfile b)=>a.Id==b.Id&&a.Name==b.Name&&a.TimeoutSeconds==b.TimeoutSeconds&&a.Providers.SequenceEqual(b.Providers)&&a.DisabledProviders.SequenceEqual(b.DisabledProviders);
+    private void ChainEdited(object sender,RoutedEventArgs e){if(!initializing&&!switchingProfile)UpdateProvider();}
     private void ChainModeChanged(object sender,RoutedEventArgs e)
     {
         if(!initializing){UpdateChainMode();UpdateProvider();}
@@ -104,12 +136,13 @@ internal partial class SettingsPanel : ScrollViewer
         bool enabled=ChainEnabled.IsChecked==true;
         ChainEditor.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
         DefaultProvider.IsEnabled=!enabled;
+        SingleTimeoutPanel.Visibility=!enabled&&HostedCatalog.IsHosted(DefaultProvider.SelectedValue as string)?Visibility.Visible:Visibility.Collapsed;
     }
     private ChainProfile CurrentProfile()
     {
-        var name=new string(ProfileName.Text.Where(c=>!char.IsControl(c)&&char.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.Format).Take(60).ToArray()).Trim();
-        if(name.Length>0&&char.IsHighSurrogate(name[^1]))name=name[..^1];
-        return new(activeProfile,string.IsNullOrWhiteSpace(name)?"Profile":name,chain.ToArray(),AttemptTimeout.SelectedItem is int n?n:30);
+        var name=ChainProfile.CleanName(ProfileName.Text);
+        return new(activeProfile,string.IsNullOrWhiteSpace(name)?"Profile":name,chain.Select(x=>x.Name).ToArray(),AttemptTimeout.SelectedItem is int n?n:30)
+            {DisabledProviders=chain.Where(x=>!x.Enabled).Select(x=>x.Name).ToArray()};
     }
     private void SnapshotProfile()
     {
@@ -120,7 +153,7 @@ internal partial class SettingsPanel : ScrollViewer
     {
         var profile=profiles.Single(p=>p.Id==id);
         activeProfile=id;ProfilePicker.SelectedValue=id;ProfileName.Text=profile.Name;
-        chain.Clear();foreach(var n in profile.Providers)chain.Add(n);
+        chain.Clear();foreach(var n in profile.Providers)chain.Add(Item(n,!profile.DisabledProviders.Contains(n)));
         AttemptTimeout.SelectedItem=profile.TimeoutSeconds;
         UpdateProvider();
     }
@@ -138,7 +171,8 @@ internal partial class SettingsPanel : ScrollViewer
         {
             SnapshotProfile();
             var id=Guid.NewGuid().ToString("N");
-            profiles.Add(new(id,$"Chain {profiles.Count+1}",HostedCatalog.Recommended.ToArray(),30));
+            int suffix=1;while(profiles.Any(p=>p.Name.Equals($"Chain {suffix}",StringComparison.OrdinalIgnoreCase)))suffix++;
+            profiles.Add(new(id,$"Chain {suffix}",HostedCatalog.Recommended.ToArray(),30));
             LoadProfile(id);
         }
         finally{switchingProfile=false;}
@@ -162,17 +196,18 @@ internal partial class SettingsPanel : ScrollViewer
     {
         int i=ChainList.SelectedIndex;
         if(i<0||chain.Count<=1)return;
+        if(chain[i].Enabled&&chain.Count(x=>x.Enabled)==1){StatusText.Text="Keep at least one enabled provider.";return;}
         chain.RemoveAt(i);ChainList.SelectedIndex=Math.Min(i,chain.Count-1);UpdateProvider();
     }
     private void ResetChain(object sender,RoutedEventArgs e)
     {
-        chain.Clear();foreach(var n in HostedCatalog.Recommended)chain.Add(n);UpdateProvider();
+        chain.Clear();foreach(var n in HostedCatalog.Recommended)chain.Add(Item(n));UpdateProvider();
     }
     private void AddChain(object sender,RoutedEventArgs e)
     {
-        if(ChainCandidate.SelectedItem is not string n||chain.Count>=10||chain.Contains(n))
+        if(ChainCandidate.SelectedItem is not string n||chain.Count>=10||chain.Any(x=>x.Name==n))
         {StatusText.Text="Choose an unused provider; maximum 10.";return;}
-        chain.Add(n);ChainList.SelectedIndex=chain.Count-1;UpdateProvider();
+        chain.Add(Item(n));ChainList.SelectedIndex=chain.Count-1;UpdateProvider();
     }
 
     private void OpenProvider(object sender, RoutedEventArgs e)
@@ -263,6 +298,7 @@ internal partial class SettingsPanel : ScrollViewer
         var selectedProfile=CurrentProfile();
         var selectedProfiles=profiles.Select(p=>p.Id==activeProfile?selectedProfile:p).ToArray();
         var selectedActive=activeProfile;
+        int singleTimeout=SingleTimeout.SelectedItem is int single?single:30;
         string mode = LocalMode.SelectedItem as string ?? "";
         string viewer=ViewerMode.SelectedItem as string ?? "",editor=EditorPath.Text.Trim();
         string ai = AiKey.Password.Trim(), yt = YtKey.Password.Trim(), local = LocalKey.Password.Trim();
@@ -297,7 +333,7 @@ internal partial class SettingsPanel : ScrollViewer
                 }
                 return new Settings
                 {
-                    Provider = selected, ChainEnabled=chainEnabled, ChainProfiles=selectedProfiles, ActiveChainId=selectedActive, ViewerMode=viewer,EditorPath=editor, LocalMode = mode, LocalEndpoint = endpoint, LocalModel = model,
+                    Provider = selected, ChainEnabled=chainEnabled, ChainProfiles=selectedProfiles, ActiveChainId=selectedActive, SingleTimeoutSeconds=singleTimeout, ViewerMode=viewer,EditorPath=editor, LocalMode = mode, LocalEndpoint = endpoint, LocalModel = model,
                     Extractor = extractor, Ffmpeg = ffmpeg,
                     TranscriptAiKey = StoreKey(ai, aiUnreadable, saved.TranscriptAiKey),
                     YtTranscriptKey = StoreKey(yt, ytUnreadable, saved.YtTranscriptKey),

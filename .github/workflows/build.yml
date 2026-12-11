@@ -1,45 +1,49 @@
-name: Build and release
+name: Verify and package
 on:
-  workflow_dispatch:
   pull_request:
-    types: [ready_for_review, synchronize]
-  push:
     branches: [master]
-    tags:
-      - 'v*'
+    types: [opened, reopened, ready_for_review, synchronize]
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: false
+  group: verify-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   build:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event.pull_request.draft == false
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '9.0.x'
-      - name: Validate release ref
-        if: startsWith(github.ref, 'refs/tags/')
+          persist-credentials: false
+      - name: Identify tested merge tree
+        id: identity
         shell: pwsh
         run: |
-          git fetch origin master
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch master' }
-          git merge-base --is-ancestor HEAD origin/master
-          if ($LASTEXITCODE -ne 0) { throw 'Release commit must be on master' }
-          $manifest = Get-Content src/Plugin/plugin.json -Raw | ConvertFrom-Json
-          if ($env:GITHUB_REF_NAME -ne "v$($manifest.Version)") { throw 'Tag and plugin version differ' }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify tested tree' }
+          "tree=$tree" >> $env:GITHUB_OUTPUT
+      - name: Check preinstalled SDK
+        id: sdk
+        shell: pwsh
+        run: |
+          $available = @(dotnet --list-sdks | Where-Object { $_ -match '^9\.0\.[2-9][0-9]{2} ' })
+          "available=$($available.Count -gt 0)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v5
+        if: steps.sdk.outputs.available != 'true'
+        with:
+          dotnet-version: '9.0.x'
+      - name: Release pipeline regression checks
+        run: python -m unittest discover -s scripts -p "test_*.py"
+      - name: Build all projects once
+        run: dotnet build YouTubeTranscript.slnx -c Release
       - name: Core regression checks
-        run: dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
+        run: dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release --no-build --no-restore
       - name: Host regression checks
-        run: dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release
-      - name: Publish plugin
-        run: dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
+        run: dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release --no-build --no-restore
+      - name: Publish tested binaries without rebuilding
+        run: dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release --no-build --no-restore -o package
       - name: Validate and package
         shell: pwsh
         run: |
@@ -53,6 +57,15 @@ jobs:
           foreach ($file in @('plugin.json', $manifest.ExecuteFileName, 'YouTubeTranscript.Core.dll', $manifest.IcoPath)) {
             if (!(Test-Path (Join-Path package $file) -PathType Leaf)) { throw "Missing $file" }
           }
+          foreach ($check in @(
+            @{project='tests/Core.Tests';dll='YouTubeTranscript.Core.dll'},
+            @{project='tests/Host.Tests';dll='YouTubeTranscript.Core.dll'},
+            @{project='tests/Host.Tests';dll=$manifest.ExecuteFileName}
+          )) {
+            $tested = @(Get-ChildItem "$($check.project)/bin/Release" -Recurse -File -Filter $check.dll)
+            if ($tested.Count -ne 1) { throw "Cannot identify tested binary: $($check.dll)" }
+            if ((Get-FileHash $tested[0].FullName).Hash -ne (Get-FileHash (Join-Path package $check.dll)).Hash) { throw "Packaged binary differs from tested binary: $($check.dll)" }
+          }
           if (Test-Path package/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be packaged' }
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           $zip = 'dist/Flow.Launcher.Plugin.YouTubeTranscript.zip'
@@ -64,57 +77,32 @@ jobs:
           }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Flow.Launcher.Plugin.YouTubeTranscript.zip" | Set-Content -Encoding ascii "$zip.sha256"
+      - name: Record verified source tree
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+        run: |
+          $manifest = Get-Content package/plugin.json -Raw | ConvertFrom-Json
+          $proof = [ordered]@{
+            schema = 1
+            repository = $env:GITHUB_REPOSITORY
+            run_id = [long]$env:GITHUB_RUN_ID
+            run_attempt = [int]$env:GITHUB_RUN_ATTEMPT
+            pull_request = [int]$env:PR_NUMBER
+            head = $env:PR_HEAD
+            base = $env:PR_BASE
+            merge_sha = $env:GITHUB_SHA
+            tree = $env:SOURCE_TREE
+            version = $manifest.Version
+            zip_sha256 = (Get-FileHash dist/Flow.Launcher.Plugin.YouTubeTranscript.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $proof | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM dist/provenance.json
       - uses: actions/upload-artifact@v4
         with:
-          name: plugin
+          name: plugin-${{ github.event.pull_request.number }}-${{ steps.identity.outputs.tree }}-${{ github.run_attempt }}
           path: dist/*
           if-no-files-found: error
-  release:
-    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
-    needs: build
-    concurrency:
-      group: publish-${{ github.repository }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: plugin
-          path: dist
-      - name: Verify and publish release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum -c Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
-          version=$(python -c 'import json; print(json.load(open("../src/Plugin/plugin.json"))["Version"])')
-          tag="v$version"
-          refs=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
-          tag_commit=$(printf '%s\n' "$refs" | awk 'NF {commit=$1} END {print commit}')
-          if [[ -n "$tag_commit" && "$tag_commit" != "$GITHUB_SHA" ]]; then
-            echo "Version tag points to another commit." >&2
-            exit 1
-          fi
-          if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish,assets 2>/dev/null); then
-            if [[ $(jq -r '.isDraft' <<< "$release") == true ]]; then
-              if [[ -z "$tag_commit" && $(jq -r '.targetCommitish' <<< "$release") != "$GITHUB_SHA" ]]; then
-                echo "Draft targets a different commit." >&2
-                exit 1
-              fi
-              gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
-            else
-              if [[ "$tag_commit" != "$GITHUB_SHA" ]] || ! jq -e '(.isPrerelease == false) and ([.assets[].name] | index("Flow.Launcher.Plugin.YouTubeTranscript.zip") != null and index("Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256") != null)' <<< "$release" >/dev/null; then
-                echo "Existing published release is inconsistent; investigate without overwriting assets." >&2
-                exit 1
-              fi
-              echo "Release already published for this commit."
-              exit 0
-            fi
-          else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --draft Flow.Launcher.Plugin.YouTubeTranscript.zip Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256
-          fi
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | jq -e '(.isDraft == false) and (.isPrerelease == false) and ([.assets[].name] | index("Flow.Launcher.Plugin.YouTubeTranscript.zip") != null and index("Flow.Launcher.Plugin.YouTubeTranscript.zip.sha256") != null)'
+          retention-days: 30

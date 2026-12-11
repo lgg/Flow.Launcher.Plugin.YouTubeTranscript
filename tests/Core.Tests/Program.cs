@@ -281,6 +281,45 @@ using(var rateClient=new HttpClient(new Fixture(_=>{requests++;return new(HttpSt
     Check(requests==1,"cooldown prevents repeated quota requests across provider objects");
 }
 
+
+foreach(var bad in new[]{
+    samples["FreeTranscriptAPI"].Replace("\"videoId\":\""+id+"\"","\"videoId\":\"abcdefghijk\",\"videoId\":\""+id+"\""),
+    samples["FreeTranscriptAPI"].Replace("\"language\"","\"truncated\":\"true\",\"language\""),
+    samples["FreeTranscriptAPI"].Replace("Привет 🌍","\\uD800")
+})
+    await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse("FreeTranscriptAPI",id,bad)),typeof(ProviderException));
+foreach(var bad in new[]{
+    samples["YouTuTranscript"].Replace("href=","data-href="),
+    samples["YouTuTranscript"].Replace("<ol>","<script><ol>"),
+    samples["YouTuTranscript"].Replace("t=1s","t=1s&amp;t=999s")
+})
+    await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse("YouTuTranscript",id,bad)),typeof(ProviderException));
+await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse("TranscriptYouTube",id,samples["TranscriptYouTube"].Replace("transcript-list","not-transcript-list"))),typeof(ProviderException));
+var maximal=HostedCaptionProvider.Parse("FreeTranscriptAPI",id,samples["FreeTranscriptAPI"].Replace("Привет 🌍",new string('x',1_000_000)));
+Check(maximal.Text.Length==1_000_000&&maximal.TimestampedText==null,"exact maximum plain caption retained without incomplete timing");
+var invalidCandidates=new List<string>();
+var validatedChain=new ProviderChain(HostedCatalog.Recommended.Take(3).ToArray(),10,name=>new DelegateProvider((video,token)=>{
+    invalidCandidates.Add(name);
+    return Task.FromResult(new Transcript(video,name,"ru",name=="FreeTranscriptAPI"?"bad\uD800":"valid",DateTimeOffset.UtcNow,TimestampedText:name=="CleanTranscript"?"bad\0timing":null));
+}));
+Check((await validatedChain.GetAsync(id,default)).Source=="TubeTranscript.com"&&invalidCandidates.Count==3,"invalid plain or timed data falls through before storage");
+using(var stopBeforeRequest=new CancellationTokenSource())
+{
+    var before=new ProviderChain(HostedCatalog.Recommended.Take(2).ToArray(),10,_=>throw new Exception("factory called after cancellation"),_=>stopBeforeRequest.Cancel());
+    await Reject(()=>before.GetAsync(id,stopBeforeRequest.Token),typeof(OperationCanceledException));
+}
+var deadlineCalls=new List<string>();
+var deadlineChain=new ProviderChain(HostedCatalog.Recommended.Take(2).ToArray(),10,name=>new DelegateProvider(async(video,token)=>{
+    deadlineCalls.Add(name);
+    if(name=="FreeTranscriptAPI")await Task.Delay(Timeout.Infinite,token);
+    return new Transcript(video,name,"en","after timeout",DateTimeOffset.UtcNow);
+}));
+Check((await deadlineChain.GetAsync(id,default)).Source=="CleanTranscript"&&deadlineCalls.Count==2,"per-attempt timeout really advances chain");
+using var badMarkdown=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StringContent("# Transcript: Example\nSource video: "+url+"\n[0:20] First\n[0:01] Second")}));
+var markdownResult=await new TranscriptAi(new ProviderHttp(badMarkdown),"test").GetAsync(id,default);
+Check(markdownResult.Text=="First\nSecond"&&markdownResult.TimestampedText==null,"out-of-order Markdown does not advertise timestamps");
+await Reject(()=>Task.Run(()=>ProviderHttp.RequireKey("clé")),typeof(ProviderException));
+
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {

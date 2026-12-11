@@ -63,23 +63,27 @@
        <TextBlock Text="Choose one service, or enable sequential fallback. Existing cached transcripts remain available." Style="{StaticResource Description}"/>
        <ComboBox x:Name="DefaultProvider" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Default provider" SelectionChanged="ProviderChanged"/>
        <CheckBox Foreground="{DynamicResource Color05B}" x:Name="ChainEnabled" Content="Try a provider chain instead of one provider" Margin="0,14,0,8" Checked="ChainModeChanged" Unchecked="ChainModeChanged"/>
-       <TextBlock Text="Timeout per hosted attempt (seconds)" Style="{StaticResource FieldLabel}"/>
-       <ComboBox x:Name="AttemptTimeout" AutomationProperties.Name="Timeout per attempt"/>
+       <StackPanel x:Name="SingleTimeoutPanel"><TextBlock Text="Single hosted request timeout (seconds)" Style="{StaticResource FieldLabel}"/>
+       <ComboBox x:Name="SingleTimeout" AutomationProperties.Name="Single request timeout" SelectionChanged="ChainEdited"/></StackPanel>
        <StackPanel x:Name="ChainEditor" Margin="0,12,0,0">
         <TextBlock Text="Chain profiles" Style="{StaticResource FieldLabel}"/>
         <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id" SelectionChanged="ProfileChanged" AutomationProperties.Name="Active chain profile"/>
-        <DockPanel Margin="0,6,0,0"><Button DockPanel.Dock="Right" Content="New" Click="NewProfile" Margin="6,0,0,0"/><Button DockPanel.Dock="Right" Content="Delete" Click="DeleteProfile" Margin="6,0,0,0"/><TextBox x:Name="ProfileName" MaxLength="60" AutomationProperties.Name="Chain profile name"/></DockPanel>
+        <DockPanel Margin="0,6,0,0"><Button DockPanel.Dock="Right" x:Name="NewProfileButton" Content="New" Click="NewProfile" Margin="6,0,0,0"/><Button DockPanel.Dock="Right" x:Name="DeleteProfileButton" Content="Delete" Click="DeleteProfile" Margin="6,0,0,0"/><TextBox x:Name="ProfileName" TextChanged="ChainEdited" MaxLength="60" AutomationProperties.Name="Chain profile name"/></DockPanel>
+        <TextBlock Text="Timeout per chain attempt (seconds)" Style="{StaticResource FieldLabel}"/>
+        <ComboBox x:Name="AttemptTimeout" AutomationProperties.Name="Timeout per chain attempt" SelectionChanged="ChainEdited"/>
         <TextBlock Text="Provider chain (in order)" Style="{StaticResource FieldLabel}"/>
         <TextBlock Text="Up to 10 distinct no-key providers. One request at a time; stop on first success. Video ID or URL is shared with each attempted service. Additional providers may be unreliable." Style="{StaticResource Description}"/>
-        <ListBox Foreground="{DynamicResource Color05B}" Background="{DynamicResource Color02B}" BorderBrush="{DynamicResource Color14B}" x:Name="ChainList" MinHeight="90" MaxHeight="240" AutomationProperties.Name="Ordered provider chain"/>
+        <ListBox Foreground="{DynamicResource Color05B}" Background="{DynamicResource Color02B}" BorderBrush="{DynamicResource Color14B}" x:Name="ChainList" MinHeight="90" MaxHeight="240" AutomationProperties.Name="Ordered provider chain">
+         <ListBox.ItemTemplate><DataTemplate><CheckBox Foreground="{DynamicResource Color05B}" Content="{Binding Name}" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
         <WrapPanel Margin="0,8,0,0">
-         <Button Content="Move up" Click="MoveChainUp" Margin="0,0,6,6"/>
-         <Button Content="Move down" Click="MoveChainDown" Margin="0,0,6,6"/>
-         <Button Content="Remove" Click="RemoveChain" Margin="0,0,6,6"/>
-         <Button Content="Recommended order" Click="ResetChain" Margin="0,0,6,6"/>
+         <Button x:Name="MoveUpButton" Content="Move up" Click="MoveChainUp" Margin="0,0,6,6"/>
+         <Button x:Name="MoveDownButton" Content="Move down" Click="MoveChainDown" Margin="0,0,6,6"/>
+         <Button x:Name="RemoveChainButton" Content="Remove" Click="RemoveChain" Margin="0,0,6,6"/>
+         <Button x:Name="ResetChainButton" Content="Recommended order" Click="ResetChain" Margin="0,0,6,6"/>
         </WrapPanel>
         <ComboBox x:Name="ChainCandidate" AutomationProperties.Name="Provider to add" Margin="0,6,0,0"/>
-        <Button Content="Add provider" Click="AddChain" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+        <Button x:Name="AddChainButton" Content="Add provider" Click="AddChain" HorizontalAlignment="Left" Margin="0,6,0,0"/>
        </StackPanel>
       </StackPanel>
      </Border>
