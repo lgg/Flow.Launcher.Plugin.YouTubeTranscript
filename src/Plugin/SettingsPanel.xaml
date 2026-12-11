@@ -60,8 +60,27 @@
      <Border Style="{StaticResource Card}">
       <StackPanel>
        <TextBlock Text="Default provider" Style="{StaticResource Heading}"/>
-       <TextBlock Text="Choose the service used for new transcription requests. Existing cached transcripts remain available." Style="{StaticResource Description}"/>
+       <TextBlock Text="Choose one service, or enable sequential fallback. Existing cached transcripts remain available." Style="{StaticResource Description}"/>
        <ComboBox x:Name="DefaultProvider" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Default provider" SelectionChanged="ProviderChanged"/>
+       <CheckBox Foreground="{DynamicResource Color05B}" x:Name="ChainEnabled" Content="Try a provider chain instead of one provider" Margin="0,14,0,8" Checked="ChainModeChanged" Unchecked="ChainModeChanged"/>
+       <TextBlock Text="Timeout per hosted attempt (seconds)" Style="{StaticResource FieldLabel}"/>
+       <ComboBox x:Name="AttemptTimeout" AutomationProperties.Name="Timeout per attempt"/>
+       <StackPanel x:Name="ChainEditor" Margin="0,12,0,0">
+        <TextBlock Text="Chain profiles" Style="{StaticResource FieldLabel}"/>
+        <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id" SelectionChanged="ProfileChanged" AutomationProperties.Name="Active chain profile"/>
+        <DockPanel Margin="0,6,0,0"><Button DockPanel.Dock="Right" Content="New" Click="NewProfile" Margin="6,0,0,0"/><Button DockPanel.Dock="Right" Content="Delete" Click="DeleteProfile" Margin="6,0,0,0"/><TextBox x:Name="ProfileName" MaxLength="60" AutomationProperties.Name="Chain profile name"/></DockPanel>
+        <TextBlock Text="Provider chain (in order)" Style="{StaticResource FieldLabel}"/>
+        <TextBlock Text="Up to 10 distinct no-key providers. One request at a time; stop on first success. Video ID or URL is shared with each attempted service. Additional providers may be unreliable." Style="{StaticResource Description}"/>
+        <ListBox Foreground="{DynamicResource Color05B}" Background="{DynamicResource Color02B}" BorderBrush="{DynamicResource Color14B}" x:Name="ChainList" MinHeight="90" MaxHeight="240" AutomationProperties.Name="Ordered provider chain"/>
+        <WrapPanel Margin="0,8,0,0">
+         <Button Content="Move up" Click="MoveChainUp" Margin="0,0,6,6"/>
+         <Button Content="Move down" Click="MoveChainDown" Margin="0,0,6,6"/>
+         <Button Content="Remove" Click="RemoveChain" Margin="0,0,6,6"/>
+         <Button Content="Recommended order" Click="ResetChain" Margin="0,0,6,6"/>
+        </WrapPanel>
+        <ComboBox x:Name="ChainCandidate" AutomationProperties.Name="Provider to add" Margin="0,6,0,0"/>
+        <Button Content="Add provider" Click="AddChain" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+       </StackPanel>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource Card}"><StackPanel>
@@ -75,6 +94,7 @@
       </StackPanel>
      </StackPanel></Border>
      <TextBlock Text="Available providers" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,10"/>
+     <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Hosted caption services" FontWeight="SemiBold"/><TextBlock Text="16 no-key services are listed in the provider selector and chain editor. DataToll and YouTube2Text had failed mobile probes; availability varies. Other providers may change or impose limits." Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel></Border>
      <Border Style="{StaticResource Card}"><DockPanel>
       <Button DockPanel.Dock="Right" Content="Configure" Tag="1" Click="OpenProvider" Margin="12,0,0,0" VerticalAlignment="Center"/>
       <StackPanel><TextBlock Text="TubeTranscript.com" FontWeight="SemiBold"/><TextBlock Text="No API key · With and without timestamps · Experimental" Foreground="{DynamicResource Color04B}" Margin="0,4,0,0"/></StackPanel>
@@ -99,7 +119,7 @@
      <TextBlock Text="Retrieve captions with or without timestamps. No account or API key is required." Style="{StaticResource Description}"/>
      <TextBlock Text="Requirements" FontWeight="SemiBold" Margin="0,0,0,6"/>
      <TextBlock Text="Internet access and an accessible video with captions. No local models, yt-dlp or FFmpeg." Margin="0,0,0,12"/>
-     <TextBlock Text="Experimental integration: the unofficial endpoint may change or become unavailable. No automatic fallback or retries." Foreground="{DynamicResource Color04B}" Margin="0,0,0,12"/>
+     <TextBlock Text="Experimental integration: the unofficial endpoint may change or become unavailable. Fallback only runs when chain mode is enabled." Foreground="{DynamicResource Color04B}" Margin="0,0,0,12"/>
      <TextBlock Margin="0,0,0,16"><Hyperlink NavigateUri="https://tubetranscript.com/" RequestNavigate="OpenLink">Open provider website</Hyperlink></TextBlock>
      <Button Content="Use as default" Tag="TubeTranscript.com" Click="UseDefault"/>
     </StackPanel></Border>

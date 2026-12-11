@@ -51,7 +51,7 @@ internal static class Program
         try
         {
             var store=new SettingsStore(Path.Combine(dir,"Settings.json"));
-            Check(store.Load().Provider=="TubeTranscript.com"&&store.Load().ViewerMode=="Built-in","keyless and built-in fresh-install defaults");
+            Check(store.Load().Provider=="FreeTranscriptAPI"&&!store.Load().ChainEnabled&&store.Load().Chain.SequenceEqual(HostedCatalog.Recommended)&&store.Load().ViewerMode=="Built-in","keyless and built-in fresh-install defaults");
             File.WriteAllText(Path.Combine(dir,"Settings.json"),"{\"Provider\":\"Transcript AI\",\"ViewerMode\":null,\"EditorPath\":null}");
             Check(store.Load().ViewerMode=="Built-in"&&store.Load().Provider=="Transcript AI"&&store.Load().EditorPath=="","missing viewer settings preserve provider");
             File.WriteAllText(Path.Combine(dir,"Settings.json"),"{\"ViewerMode\":\"obsolete\"}");
@@ -66,6 +66,14 @@ internal static class Program
             Check(SettingsStore.Unprotect(store.Load().TranscriptAiKey)=="private-test-key","oversize settings do not replace valid file");
             store.Save(store.Load() with {Provider="TubeTranscript.com"});
             Check(store.Load().Provider=="TubeTranscript.com","Tube provider persisted");
+            var original=store.Load();
+            var alternative=new ChainProfile("custom","Custom",["CleanTranscript","FreeTranscriptAPI"],15);
+            store.Save(original with {ChainEnabled=true,ChainProfiles=[ChainProfile.Recommended(),alternative],ActiveChainId="custom"});
+            var restored=store.Load();
+            Check(restored.ChainEnabled&&restored.Chain.SequenceEqual(alternative.Providers)&&restored.AttemptTimeoutSeconds==15&&restored.ChainProfiles.Length==2,"chain profile roundtrip");
+            try{store.Save(restored with {ActiveChainId="missing"});throw new Exception("invalid active profile saved");}catch(InvalidDataException){}
+            Check(store.Load().ActiveChainId=="custom","invalid profile cannot overwrite settings");
+            store.Save(original);
             var initialFailure=new RepeatedFailureProvider();
             using(var fresh=new Main(()=>initialFailure))
             {
@@ -96,6 +104,11 @@ internal static class Program
                 Check(store.Load().ViewerMode=="Built-in","built-in preference restored");
                 Check(panel.ProviderTabs.Items.Cast<TabItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"General","TubeTranscript.com","Transcript AI","YTTranscript.ai","Local"}),"provider navigation order");
                 Check((string)panel.DefaultProvider.SelectedValue=="TubeTranscript.com","saved provider selected");
+                Check(panel.DefaultProvider.Items.Count==19&&panel.ChainEditor.Visibility==Visibility.Collapsed,"all providers listed; chain opt-in");
+                panel.ChainEnabled.IsChecked=true;
+                Check(panel.ChainEditor.Visibility==Visibility.Visible&&!panel.DefaultProvider.IsEnabled,"chain mode exposes editor");
+                panel.ChainEnabled.IsChecked=false;
+                Check(panel.DefaultProvider.IsEnabled,"single mode restored");
                 Check(panel.AudioTools.Visibility==Visibility.Collapsed,"URL mode hides audio tools");
                 panel.LocalMode.SelectedItem="OpenAI audio";
                 Check(panel.AudioTools.Visibility==Visibility.Visible&&panel.Endpoint.Text.EndsWith("/audio/transcriptions"),"audio mode displays requirements");

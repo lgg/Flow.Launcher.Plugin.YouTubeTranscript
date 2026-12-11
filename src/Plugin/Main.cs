@@ -155,7 +155,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         if(errors.TryGetValue(id,out var error))rows.Add(Row("Last attempt failed",error.Message,125));
         var cfg=Volatile.Read(ref settings);
         if(settingsError is {} warning)rows.Add(Row("Provider settings unavailable",warning,110));
-        else rows.Add(Row(found?"Retranscribe video":"Get transcript",cfg.Provider+" · Explicit request",110,()=>Start(id,cfg,item,error)));
+        else rows.Add(Row(found?"Retranscribe video":"Get transcript",(cfg.ChainEnabled?$"Provider chain ({cfg.Chain.Length} attempts)":cfg.Provider)+" · Explicit request",110,()=>Start(id,cfg,item,error)));
         if(found||error!=null)rows.Add(Row(found?"Delete cached transcript":"Clear failed attempt",found?"Remove the local result":"Remove the failed entry and any invalid local record",50,()=>Delete(id,item,error)));
         return rows;
     }
@@ -184,6 +184,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
             "TubeTranscript.com"=>new TubeTranscript(http),
             "Local endpoint" when cfg.LocalMode=="URL-to-text"=>new LocalUrlProvider(http,LocalUrlProvider.ValidateEndpoint(cfg.LocalEndpoint),Key(cfg.LocalKey),cfg.LocalModel),
             "Local endpoint" when cfg.LocalMode=="OpenAI audio"=>new AudioVideoProvider(new SpeechEndpoint(http,SpeechEndpoint.ValidateEndpoint(cfg.LocalEndpoint),cfg.LocalModel,Key(cfg.LocalKey)),cfg.Extractor,cfg.Ffmpeg,"Local speech endpoint",progress),
+            _ when HostedCatalog.IsHosted(cfg.Provider)=>new HostedCaptionProvider(http,cfg.Provider),
             _=>throw new ProviderException("Select a supported provider in settings.")
         };
     }
@@ -204,9 +205,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         var token=job.Cancellation.Token;bool entered=false;bool ready=false;
         try
         {
-            await queue.WaitAsync(token);entered=true;token.ThrowIfCancellationRequested();job.Cancellation.CancelAfter(cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):TimeSpan.FromMinutes(2));
-            job.State="Requesting "+cfg.Provider;Publish();
-            var transcript=await Provider(cfg,s=>{job.State=s;Publish();}).GetAsync(id,token);
+            await queue.WaitAsync(token);entered=true;token.ThrowIfCancellationRequested();
+            void Progress(string state){job.State=state;Publish();}
+            var useChain=cfg.ChainEnabled&&testProvider==null;
+            job.Cancellation.CancelAfter(useChain?TimeSpan.FromSeconds(cfg.Chain.Length*cfg.AttemptTimeoutSeconds+5):cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):HostedCatalog.IsHosted(cfg.Provider)?TimeSpan.FromSeconds(cfg.AttemptTimeoutSeconds):TimeSpan.FromMinutes(2));
+            Progress(useChain?"Starting provider chain":"Requesting "+cfg.Provider);
+            var provider=useChain?new ProviderChain(cfg.Chain,cfg.AttemptTimeoutSeconds,name=>Provider(cfg with {Provider=name},Progress),Progress):Provider(cfg,Progress);
+            var transcript=await provider.GetAsync(id,token);
             token.ThrowIfCancellationRequested();
             if(transcript.Id!=id)throw new ProviderException("Provider returned a different video.");
             if(transcript.Text.Contains('\0'))throw new ProviderException("Provider returned text containing null characters. Cannot copy it without truncation.");

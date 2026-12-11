@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -27,9 +29,27 @@ internal static class ProviderJson
 public sealed class ProviderHttp(HttpClient client)
 {
     public const int MaxResponseBytes = 64 * 1024 * 1024;
-    public async Task<(HttpStatusCode Status, string Body)> Send(HttpRequestMessage request, CancellationToken ct)
+    private static readonly ConditionalWeakTable<HttpClient,ConcurrentDictionary<string,DateTimeOffset>> Cooldowns=new();
+    private ConcurrentDictionary<string,DateTimeOffset> Limits=>Cooldowns.GetValue(client,_=>new());
+    public void RecordCooldown(string provider,TimeSpan duration)
     {
+        var end=DateTimeOffset.UtcNow+TimeSpan.FromSeconds(Math.Clamp(duration.TotalSeconds,1,7*24*3600));
+        Limits.AddOrUpdate(provider,end,(_,previous)=>previous>end?previous:end);
+    }
+    public async Task<(HttpStatusCode Status, string Body)> Send(HttpRequestMessage request, CancellationToken ct,string? hostedProvider=null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(hostedProvider!=null&&Limits.TryGetValue(hostedProvider,out var until)&&until>DateTimeOffset.UtcNow)
+            throw new ProviderException("Provider cooldown active. Retry later.");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if(hostedProvider!=null&&(response.StatusCode==HttpStatusCode.TooManyRequests||response.StatusCode==HttpStatusCode.ServiceUnavailable&&response.Headers.RetryAfter!=null))
+        {
+            var retry=response.Headers.RetryAfter;
+            var seconds=retry?.Delta?.TotalSeconds??(retry?.Date is DateTimeOffset date?(date-DateTimeOffset.UtcNow).TotalSeconds:60);
+            if(response.Headers.TryGetValues("X-RateLimit-Reset",out var resets)&&long.TryParse(resets.FirstOrDefault(),out var reset))
+                seconds=Math.Max(seconds,reset-DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            RecordCooldown(hostedProvider,TimeSpan.FromSeconds(Math.Clamp(seconds,1,7*24*3600)));
+        }
         if (!response.IsSuccessStatusCode)
             throw new ProviderException(response.StatusCode switch {
                 HttpStatusCode.Unauthorized => "API key rejected.",
@@ -41,15 +61,16 @@ public sealed class ProviderHttp(HttpClient client)
             });
         if (response.StatusCode == HttpStatusCode.PartialContent)
             throw new ProviderException("No available captions.");
-        if (response.Content.Headers.ContentLength > MaxResponseBytes)
-            throw new ProviderException("Response exceeds the 64 MiB safety limit.");
+        int maxBytes=hostedProvider==null?MaxResponseBytes:8*1024*1024;
+        if (response.Content.Headers.ContentLength > maxBytes)
+            throw new ProviderException("Response exceeds the safety limit.");
         using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int n;
         while ((n = await stream.ReadAsync(chunk, ct)) != 0)
         {
-            if (buffer.Length + n > MaxResponseBytes) throw new ProviderException("Response exceeds the 64 MiB safety limit.");
+            if (buffer.Length + n > maxBytes) throw new ProviderException("Response exceeds the safety limit.");
             buffer.Write(chunk, 0, n);
         }
         string body;
