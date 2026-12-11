@@ -19,7 +19,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
         request.Headers.Add("x-source","tubetranscript");
         request.Headers.UserAgent.ParseAdd("FlowLauncher-YouTubeTranscript/"+(typeof(TubeTranscript).Assembly.GetName().Version?.ToString(3)??"0.0.0"));
         request.Content=new StringContent(JsonSerializer.Serialize(new{video_id=id}),Encoding.UTF8,"application/json");
-        var (status,body)=await http.Send(request,ct);
+        var (status,body)=await http.Send(request,ct,"TubeTranscript.com");
         if(status!=HttpStatusCode.OK)throw new ProviderException("TubeTranscript did not return a completed response.");
         return Parse(id,body,ct);
     }
@@ -31,7 +31,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
         {
             using var doc=JsonDocument.Parse(body);
             var root=doc.RootElement;
-            if(root.ValueKind!=JsonValueKind.Object||ReadString(root,"status")!="READY")
+            if(root.ValueKind!=JsonValueKind.Object||ReadString(root,"status")!="READY"||Partial(root))
                 throw new ProviderException("TubeTranscript did not return ready captions.");
             if(root.TryGetProperty("videoID",out var identity)&&identity.ValueKind!=JsonValueKind.String&&identity.ValueKind!=JsonValueKind.Null)
                 throw new ProviderException("Invalid TubeTranscript video identity.");
@@ -39,7 +39,7 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
             // The observed READY response leaves videoID blank; a nonempty ID must match.
             if(!string.IsNullOrEmpty(returnedId)&&returnedId!=id)
                 throw new ProviderException("TubeTranscript returned a different video.");
-            if(!root.TryGetProperty("data",out var data)||data.ValueKind!=JsonValueKind.Object||
+            if(!root.TryGetProperty("data",out var data)||data.ValueKind!=JsonValueKind.Object||Partial(data)||
                !data.TryGetProperty("transcripts",out var segments)||segments.ValueKind!=JsonValueKind.Array)
                 throw new ProviderException("TubeTranscript response has no caption segments.");
             var output=new StringBuilder();
@@ -55,17 +55,19 @@ public sealed class TubeTranscript(ProviderHttp http) : IVideoProvider
                     throw new ProviderException("Invalid TubeTranscript caption segment.");
                 previousStart=start;
                 var text=content.GetString()!.Trim();
+                if(text.Contains('\0'))throw new ProviderException("Invalid caption text.");
                 if(text.Length==0)continue;
                 TranscriptFormats.Append(output,text," ");
                 TranscriptFormats.Append(timed,TranscriptFormats.Stamp(start)+" "+text,"\n");
             }
             if(output.Length==0)throw new ProviderException("TubeTranscript returned no captions.");
-            var title=ReadString(root,"title");
+            var title=ReadString(root,"title")??ReadString(data,"title");
             return new(id,"TubeTranscript.com","auto",output.ToString(),DateTimeOffset.UtcNow,string.IsNullOrWhiteSpace(title)?null:title,timed.ToString());
         }
         catch(JsonException){throw new ProviderException("Invalid TubeTranscript JSON response.");}
     }
 
+    private static bool Partial(JsonElement item)=>new[]{"partial","truncated"}.Any(k=>item.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.True);
     private static string? ReadString(JsonElement item,string name)=>
         item.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString():null;
     private static bool TrySeconds(JsonElement item,string name,out double value)

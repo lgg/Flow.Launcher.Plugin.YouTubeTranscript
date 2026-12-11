@@ -9,7 +9,7 @@ Free web use does not imply free or authorized programmatic access.
 | [TubeTranscript.com](https://tubetranscript.com/) | Web interface | Experimental adapter; request and response captured, native HTTP validation pending |
 | Local / self-hosted | Existing HTTP API | Two modes implemented; live validation pending |
 
-The selected provider is used explicitly, without fallback to another service. TubeTranscript.com is experimental and may change or become unavailable.
+Single-provider mode sends an explicit request; optional chain mode tries the configured hosted services sequentially. TubeTranscript.com is experimental and may change or become unavailable.
 
 ## TubeTranscript.com (experimental)
 No account, API key or local tools are required by the adapter. The segment start field supplies real timecodes; the end field is validated. The plain variant contains the same caption text without timecodes. It retrieves existing captions via an unofficial web endpoint, so availability may change. The request and response format were captured in a browser and covered by synthetic tests; independent live access from the installed plugin remains unverified. No browser credentials or access-control bypasses are used. See [manual acceptance](validation.md).
@@ -37,3 +37,8 @@ Loopback HTTP or HTTPS only, no redirects, no secrets in logs. No hidden fallbac
 
 ## Validation
 See [release validation](validation.md) for automated checks and live provider acceptance.
+
+
+## Hosted caption providers and fallback (0.3.0)
+
+The provider registry follows the mobile application's recommended order: FreeTranscriptAPI → CleanTranscript → TubeTranscript.com → YouTubeTranscript.co → TranscriptNote → YouTuTranscript → TranscribeYouTube → YouTubeToTranscription → ScribeCue → YTTools.pro. Additional optional services: TranscriptYouTube, TubeScribeAI, Chatzam, CopyYouTubeTranscript, DataToll and YouTube2Text (the last two failed mobile probes). See [mobile provider contracts](https://github.com/lgg/youtube-transcript-mobile/blob/master/docs/providers.md). No credentials are sent to these services. Existing users retain their selected provider. Single-attempt mode is the default; optional fallback uses up to 10 unique no-key providers, up to 20 named profiles and a configurable timeout per attempt, and stops on success or user cancellation. Each attempted service receives the selected video ID or URL. No automatic paid/local fallback.

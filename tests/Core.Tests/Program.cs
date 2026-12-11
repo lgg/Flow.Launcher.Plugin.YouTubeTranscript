@@ -215,8 +215,78 @@ try
     Check(!File.Exists(Path.Combine(variantsDir,Cache.FileKey(id)+".timed.txt")),"delete removes timed export");
 }
 finally{if(Directory.Exists(variantsDir))Directory.Delete(variantsDir,true);}
+
+Check(HostedCatalog.All.Count==16&&HostedCatalog.Recommended.Count==10&&HostedCatalog.Recommended[0]=="FreeTranscriptAPI"&&HostedCatalog.All.Distinct().Count()==16,"mobile catalog priority");
+Check(!HostedCatalog.ValidChain(new[]{"FreeTranscriptAPI","FreeTranscriptAPI"})&&!HostedCatalog.ValidChain(new[]{"YTTranscript.ai"})&&!HostedCatalog.ValidChain(Array.Empty<string>()),"invalid or paid chain rejected");
+string url=Video.Url(id);
+var samples=new Dictionary<string,string>
+{
+    ["FreeTranscriptAPI"]="{\"videoId\":\""+id+"\",\"language\":\"ru\",\"transcript\":[{\"text\":\"Привет 🌍\",\"start\":1,\"duration\":2}]}",
+    ["CleanTranscript"]="# Example\n# URL: "+url+"\n[0:01] Привет 🌍",
+    ["YouTubeTranscript.co"]="{\"metadata\":{\"id\":\""+id+"\"},\"transcript\":[{\"text\":\"Привет 🌍\",\"startMs\":\"1000\",\"endMs\":\"3000\"}]}",
+    ["TranscriptNote"]="{\"videoId\":\""+id+"\",\"segments\":[{\"text\":\"Привет 🌍\",\"start\":1}]}",
+    ["YouTuTranscript"]="<html><ol><li><a href=\""+url+"&amp;t=1s\">0:01</a><p>Привет 🌍</p></li></ol></html>",
+    ["TranscribeYouTube"]="{\"ok\":true,\"videoId\":\""+id+"\",\"selectedLang\":\"ru\",\"transcript\":[{\"text\":\"Привет 🌍\",\"start\":1,\"dur\":2}]}",
+    ["YouTubeToTranscription"]="{\"videoId\":\""+id+"\",\"language\":\"ru\",\"cueCount\":1,\"text\":\"Привет 🌍\",\"cues\":[{\"text\":\"Привет 🌍\",\"startMs\":1000,\"durationMs\":2000}]}",
+    ["ScribeCue"]="{\"meta\":{\"id\":\""+id+"\"},\"segments\":[{\"t\":\"Привет 🌍\",\"s\":1,\"d\":2}]}",
+    ["YTTools.pro"]="{\"success\":true,\"data\":{\"videoId\":\""+id+"\",\"fullText\":\"Привет 🌍\",\"segments\":[{\"text\":\"Привет 🌍\",\"offset\":1,\"duration\":2}]}}",
+    ["TranscriptYouTube"]="<html><ol class=\"transcript-list\"><li><a href=\""+url+"&amp;t=1s\">0:01</a><div class=\"line-text\"><p>Привет 🌍</p></div></li></ol></html>",
+    ["TubeScribeAI"]="{\"videoId\":\""+id+"\",\"cues\":[{\"text\":\"Привет 🌍\",\"startMs\":1000,\"endMs\":3000}]}",
+    ["Chatzam"]="{\"text\":\"Привет 🌍\",\"thumbnail\":\"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg\",\"segments\":[{\"text\":\"Привет 🌍\",\"start\":1,\"dur\":2}]}",
+    ["CopyYouTubeTranscript"]="1\n00:00:01,000 --> 00:00:03,000\nПривет 🌍\n",
+    ["DataToll"]="{\"extractor\":\"youtube_transcript_intel\",\"charged\":false,\"preview\":true,\"count\":1,\"items\":[{\"video_id\":\""+id+"\",\"video_url\":\""+url+"\",\"is_live\":false,\"segment_count\":1,\"transcript_text\":\"Привет 🌍\",\"segments\":[{\"text\":\"Привет 🌍\",\"start_ms\":1000,\"duration_ms\":2000}]}]}",
+    ["YouTube2Text"]="{\"video_id\":\""+id+"\",\"segment_count\":1,\"text\":\"Привет 🌍\",\"segments\":[{\"text\":\"Привет 🌍\",\"start\":1,\"duration\":2}]}"
+};
+Check(samples.Count==15,"every new adapter covered");
+foreach(var (name,body) in samples)
+{
+    using var fixtureClient=new HttpClient(new Fixture(req=>{
+        Check(req.RequestUri!.Scheme=="https"&&req.Headers.Authorization==null&&req.Headers.Accept.Count>0,"keyless request "+name);
+        return new(HttpStatusCode.OK){Content=new StringContent(body)};
+    }));
+    var caption=await new HostedCaptionProvider(new ProviderHttp(fixtureClient),name).GetAsync(id,default);
+    Check(caption.Id==id&&caption.Source==name&&caption.Text=="Привет 🌍"&&caption.TimestampedText=="[00:00:01.000] Привет 🌍","fixture "+name);
+    await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse(name,id,"<html>not captions</html>")),typeof(ProviderException));
+    if(body.Contains(id))await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse(name,id,body.Replace(id,"abcdefghijk"))),typeof(ProviderException));
+}
+await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse("FreeTranscriptAPI",id,samples["FreeTranscriptAPI"].Replace("\"language\"","\"partial\":true,\"language\""))),typeof(ProviderException));
+await Reject(()=>Task.Run(()=>HostedCaptionProvider.Parse("YTTools.pro",id,samples["YTTools.pro"].Replace("\"fullText\":\"Привет 🌍\"","\"fullText\":\"incomplete\""))),typeof(ProviderException));
+var noTiming=HostedCaptionProvider.Parse("FreeTranscriptAPI",id,samples["FreeTranscriptAPI"].Replace("\"duration\":2","\"duration\":-2"));
+Check(noTiming.Text=="Привет 🌍"&&noTiming.TimestampedText==null,"invalid optional timing is not invented");
+var called=new List<string>();
+var chain=new ProviderChain(HostedCatalog.Recommended.Take(3).ToArray(),10,name=>new DelegateProvider((video,token)=>{
+    called.Add(name);
+    if(name=="FreeTranscriptAPI")throw new ProviderException("unavailable");
+    return Task.FromResult(new Transcript(video,name,"ru","success",DateTimeOffset.UtcNow));
+}));
+var chained=await chain.GetAsync(id,default);
+Check(chained.Source=="CleanTranscript"&&called.SequenceEqual(new[]{"FreeTranscriptAPI","CleanTranscript"}),"sequential first success");
+called.Clear();
+using(var cancelChain=new CancellationTokenSource())
+{
+    var cancellationChain=new ProviderChain(HostedCatalog.Recommended.Take(3).ToArray(),10,name=>new DelegateProvider((video,token)=>{
+        called.Add(name);cancelChain.Cancel();token.ThrowIfCancellationRequested();throw new Exception("not reached");
+    }));
+    await Reject(()=>cancellationChain.GetAsync(id,cancelChain.Token),typeof(OperationCanceledException));
+    Check(called.Count==1,"chain cancellation never starts next provider");
+}
+called.Clear();
+var exhausted=new ProviderChain(HostedCatalog.Recommended.Take(2).ToArray(),10,name=>new DelegateProvider((video,token)=>{called.Add(name);throw new ProviderException("missing");}));
+await Reject(()=>exhausted.GetAsync(id,default),typeof(ProviderException));
+Check(called.Count==2,"each failed provider attempted once");
+var requests=0;
+using(var rateClient=new HttpClient(new Fixture(_=>{requests++;return new(HttpStatusCode.TooManyRequests){Content=new StringContent("rate limited")};})))
+{
+    for(int i=0;i<2;i++)await Reject(()=>new HostedCaptionProvider(new ProviderHttp(rateClient),"FreeTranscriptAPI").GetAsync(id,default),typeof(ProviderException));
+    Check(requests==1,"cooldown prevents repeated quota requests across provider objects");
+}
+
 Console.WriteLine("Core checks passed.");
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(response(request));}
+}
+sealed class DelegateProvider(Func<string,CancellationToken,Task<Transcript>> fetch):IVideoProvider
+{
+    public Task<Transcript> GetAsync(string id,CancellationToken token)=>fetch(id,token);
 }
