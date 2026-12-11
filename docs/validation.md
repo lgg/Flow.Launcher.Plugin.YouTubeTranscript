@@ -5,7 +5,9 @@
 - Core: URL parsing, provider request/response fixtures, timestamp variants and legacy Markdown recovery, Unicode and clipboard-safe text, limits, cancellation, atomic cache, case-sensitive filenames, legacy migration and recovery of damaged or locked destinations, index recovery, locked index and export handling, idempotent deletion before cache creation
 - Host: DPAPI, provider tabs, mode-specific visibility, default and saved provider selection, required-key validation, explicit optional-key reset, stale settings panel protection, bounded settings persistence and inaccessible-file handling, rendered light/dark controls, popup palettes and geometry under conflicting host toggle styles, viewer routing and fallback, off-dispatcher STA clipboard writes, actual cached result actions with transient Windows sharing contention, ownerless host-dispatcher temporary editor, external editor arguments, timed action availability, bounded acquisition retries, latest-copy ordering, query-independent background work, non-blocking cancellation, duplicate requests, clearing first-attempt failures, stale refresh/delete guards, including repeated identical provider failures and history after restart and recovery from damaged settings
 - Packaging: manifest and both DLL versions, required files, ZIP extraction, host SDK exclusion and SHA-256 verification
-- CI publishes a normal release only after a successful master build; a failed draft publication can be retried without overwriting a published release
+- CI builds all projects once for the PR merge tree, executes both regression suites with `--no-build --no-restore`, publishes without compilation, compares the packaged DLL hashes with the actual test binaries, and uploads a tree-bound ZIP with provenance and SHA-256.
+- The master workflow never builds or runs tests. It selects a successful same-repository merged PR run with an artifact for the exact master Git tree, checks its provenance, ZIP contents and SHA-256, then publishes those exact bytes. A missing/mismatched/expired artifact fails closed. Unchanged versions do not publish; release retries only execute the publication workflow. Tags do not trigger CI.
+- Release script regression tests cover merged PR/run identity, provenance mismatch and damaged checksum. A changed merge tree must be validated in a new PR run before publication.
 
 ## Manual acceptance
 
@@ -14,4 +16,4 @@
 - Test an existing local URL service and speech endpoint with trusted audio tools; verify cancellation and cleanup
 - TubeTranscript.com: compare one native request against the browser result. The request and response contract is captured; independent live access is not yet verified
 
-Automated tests use synthetic fixtures without external requests. Passing CI does not establish real third-party availability.
+Automated tests use synthetic fixtures without external requests. They exercise all 15 additional hosted adapters, malformed JSON/HTML, sequence cancellation and actual timeout fallback, enabled provider filtering through the host, profile edits, separate deadlines, and release provenance. Passing CI does not establish real third-party availability.

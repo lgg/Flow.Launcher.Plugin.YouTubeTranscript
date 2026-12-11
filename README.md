@@ -52,7 +52,7 @@ The built-in viewer is the default. Change it in **General → Open transcript**
 | Local URL API | Existing URL-to-text server; optional timestamps |
 | Local audio API | Existing OpenAI-compatible speech server, yt-dlp and FFmpeg; plain text |
 
-Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. One attempt is the default. Optional fallback supports up to 20 named profiles and uses the configured order (1–10 distinct no-key providers), stops at the first successful result, and offers per-attempt timeouts of 10, 15, 30, 45, 60 or 90 seconds. No paid or local service is called by the fallback chain. Hosted endpoints can change or impose limits.
+Hosted providers require no local models or audio tools. The plugin never installs or starts an AI model. Caption services require available captions; self-hosted speech recognition can process audio. TubeTranscript uses an unofficial endpoint whose availability is not guaranteed. One attempt is the default. Optional fallback supports up to 20 named profiles, individually enabled providers, separate single-request and per-profile deadlines, and uses the configured order (1–10 distinct no-key providers), stops at the first successful result, and offers per-attempt timeouts of 10, 15, 30, 45, 60 or 90 seconds. No paid or local service is called by the fallback chain. Hosted endpoints can change or impose limits.
 
 See [provider setup and API contracts](docs/providers.md).
 
@@ -65,7 +65,8 @@ Hosted services receive the selected video ID or URL. Audio is sent only to the 
 On Windows with the .NET 9 SDK:
 
 ```powershell
-dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release
-dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release
-dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release -o package
+dotnet build YouTubeTranscript.slnx -c Release
+dotnet run --project tests/Core.Tests/Core.Tests.csproj -c Release --no-build --no-restore
+dotnet run --project tests/Host.Tests/Host.Tests.csproj -c Release --no-build --no-restore
+dotnet publish src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj -c Release --no-build --no-restore -o package
 ```

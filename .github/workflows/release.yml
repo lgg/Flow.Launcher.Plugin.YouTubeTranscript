@@ -1,0 +1,26 @@
+name: Publish verified artifact
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+  pull-requests: read
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Find, validate and publish the exact PR artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release.py

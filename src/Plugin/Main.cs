@@ -12,12 +12,13 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     private const string Icon="Images/icon.png";
     private PluginInitContext context=null!;
     private Cache? cache;
-    private readonly Func<IVideoProvider>? testProvider;
+    private readonly Func<string,IVideoProvider>? providerFactory;
     private readonly Func<string,Func<bool>,CancellationToken,bool> writeClipboard=NativeTextClipboard.SetText;
     public Main(){}
-    internal Main(Func<IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null)
+    internal Main(Func<IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null):this(_=>provider(),clipboard){}
+    internal Main(Func<string,IVideoProvider> provider,Func<string,Func<bool>,CancellationToken,bool>? clipboard=null)
     {
-        testProvider=provider;
+        providerFactory=provider;
         if(clipboard!=null)writeClipboard=clipboard;
     }
     private SettingsStore? store;
@@ -170,7 +171,7 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
     }
     private IVideoProvider Provider(Settings cfg,Action<string> progress)
     {
-        if(testProvider!=null)return testProvider();
+        if(providerFactory!=null)return providerFactory(cfg.Provider);
         var http=new ProviderHttp(client);
         string Key(string value)
         {
@@ -206,15 +207,15 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
         try
         {
             await queue.WaitAsync(token);entered=true;token.ThrowIfCancellationRequested();
-            void Progress(string state){job.State=state;Publish();}
-            var useChain=cfg.ChainEnabled&&testProvider==null;
-            job.Cancellation.CancelAfter(useChain?TimeSpan.FromSeconds(cfg.Chain.Length*cfg.AttemptTimeoutSeconds+5):cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):HostedCatalog.IsHosted(cfg.Provider)?TimeSpan.FromSeconds(cfg.AttemptTimeoutSeconds):TimeSpan.FromMinutes(2));
+            void Progress(string state){lock(gate){if(job.CancellationRequested||job.Finishing)return;job.State=state;}Publish();}
+            var useChain=cfg.ChainEnabled;
+            job.Cancellation.CancelAfter(useChain?TimeSpan.FromSeconds(cfg.Chain.Length*cfg.AttemptTimeoutSeconds+5):cfg.Provider=="Local endpoint"?TimeSpan.FromHours(2):HostedCatalog.IsHosted(cfg.Provider)?TimeSpan.FromSeconds(cfg.EffectiveSingleTimeout):TimeSpan.FromMinutes(2));
             Progress(useChain?"Starting provider chain":"Requesting "+cfg.Provider);
             var provider=useChain?new ProviderChain(cfg.Chain,cfg.AttemptTimeoutSeconds,name=>Provider(cfg with {Provider=name},Progress),Progress):Provider(cfg,Progress);
             var transcript=await provider.GetAsync(id,token);
             token.ThrowIfCancellationRequested();
             if(transcript.Id!=id)throw new ProviderException("Provider returned a different video.");
-            if(transcript.Text.Contains('\0'))throw new ProviderException("Provider returned text containing null characters. Cannot copy it without truncation.");
+            if(!Cache.IsValidTranscript(transcript))throw new ProviderException("Provider returned invalid or incomplete transcript data.");
             cache!.Save(transcript,token);
             lock(gate){history[id]=Cache.Describe(transcript);errors.TryRemove(id,out _);}
             ready=true;
@@ -327,11 +328,12 @@ public sealed class Main : IAsyncPlugin,IResultUpdated,ISettingProvider,IDisposa
                 var item=await ReadSavedForOpenAsync(id,token);
                 var text=item.SelectText(timestamps);
                 await EditorLaunch.OpenAsync(cfg,async()=>{
-                    var dispatcher=Application.Current?.Dispatcher;
+                    var app=Application.Current;
+                    var dispatcher=app?.Dispatcher;
                     bool dark=false;
-                    if(dispatcher!=null&&!dispatcher.HasShutdownStarted)
-                        dark=await dispatcher.InvokeAsync(()=>ThemeSupport.IsDark(Application.Current.TryFindResource("Color02B") as System.Windows.Media.Brush,
-                            Application.Current.TryFindResource("Color05B") as System.Windows.Media.Brush));
+                    if(app!=null&&dispatcher!=null&&!dispatcher.HasShutdownStarted)
+                        dark=await dispatcher.InvokeAsync(()=>ThemeSupport.IsDark(app.TryFindResource("Color02B") as System.Windows.Media.Brush,
+                            app.TryFindResource("Color05B") as System.Windows.Media.Brush));
                     token.ThrowIfCancellationRequested();
                     await TranscriptWindow.ShowIndependentAsync(item.Title??id,text,timestamps,dark,CopyFromViewer,token);
                 },()=>{

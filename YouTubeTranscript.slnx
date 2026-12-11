@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Core/Core.csproj" />
+  <Project Path="src/Plugin/Flow.Launcher.Plugin.YouTubeTranscript.csproj" />
+  <Project Path="tests/Core.Tests/Core.Tests.csproj" />
+  <Project Path="tests/Host.Tests/Host.Tests.csproj" />
+</Solution>

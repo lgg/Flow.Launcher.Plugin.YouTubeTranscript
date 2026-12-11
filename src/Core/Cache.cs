@@ -20,12 +20,13 @@ public sealed class Cache(string root)
     private sealed record IndexEntry(TranscriptSummary Summary,long Length,long LastWriteTicks,int Schema=0);
     private string IndexPath(string id) => Path.ChangeExtension(FileFor(id),".meta.json");
     public static TranscriptSummary Describe(Transcript t) => new(t.Id,t.Source,t.Language,t.Text.Length,t.Created,t.Title,t.TimestampedText!=null);
-    private static bool ValidText(string? text)
+    internal static bool ValidText(string? text)
     {
         if(string.IsNullOrWhiteSpace(text)||text.Length>MaxCharacters||text.Contains('\0'))return false;
         try{_ = new UTF8Encoding(false,true).GetByteCount(text);return true;}
         catch(EncoderFallbackException){return false;}
     }
+    public static bool IsValidTranscript(Transcript? value)=>value!=null&&Video.ValidId(value.Id)&&!string.IsNullOrWhiteSpace(value.Source)&&!string.IsNullOrWhiteSpace(value.Language)&&ValidText(value.Text)&&(value.TimestampedText==null||ValidText(value.TimestampedText));
     private static Transcript? ReadRecord(string path)
     {
         FileStream stream;
@@ -35,9 +36,8 @@ public sealed class Cache(string root)
         using var owned=stream;
         if(stream.Length>MaxCacheBytes)throw new InvalidDataException("Cached transcript exceeds the storage limit.");
         var value=JsonSerializer.Deserialize<Transcript>(stream);
-        return value!=null&&Video.ValidId(value.Id)&&!string.IsNullOrWhiteSpace(value.Source)&&!string.IsNullOrWhiteSpace(value.Language)
-            &&ValidText(value.Text)&&(value.TimestampedText==null||ValidText(value.TimestampedText))
-            ?TranscriptFormats.UpgradeLegacy(value):throw new InvalidDataException("Invalid cached transcript.");
+        return IsValidTranscript(value)
+            ?TranscriptFormats.UpgradeLegacy(value!):throw new InvalidDataException("Invalid cached transcript.");
     }
     private static Transcript? ReadMatching(string path,string id)
     {
@@ -174,7 +174,7 @@ public sealed class Cache(string root)
         lock (diskGate)
         {
             token.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Language) || !ValidText(item.Text) || (item.TimestampedText!=null&&!ValidText(item.TimestampedText)))
+            if (!IsValidTranscript(item))
                 throw new InvalidDataException("Empty, oversized or invalid Unicode transcript.");
             Directory.CreateDirectory(root);
             var path=FileFor(item.Id);
@@ -195,6 +195,7 @@ public sealed class Cache(string root)
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { write(stream); stream.Flush(true); }
             token.ThrowIfCancellationRequested();
             beforeCommit?.Invoke();
+            token.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
         finally { File.Delete(temp); }
